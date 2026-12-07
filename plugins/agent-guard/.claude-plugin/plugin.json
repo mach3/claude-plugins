@@ -1,0 +1,32 @@
+{
+  "name": "agent-guard",
+  "version": "0.1.0",
+  "description": "A PreToolUse hook that checks the Bash commands an AI agent runs and denies or asks about pushes to the default branch, force pushes, broad deletions, destructive infrastructure operations and more",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["guardrail", "hooks", "bash", "git", "safety"],
+  "userConfig": {
+    "protected_branches": {
+      "type": "string",
+      "title": "Extra protected branches",
+      "description": "Comma-separated branches to protect from pushes (e.g. develop,release). main, master and the branch origin/HEAD points to are always protected",
+      "default": ""
+    },
+    "disabled_categories": {
+      "type": "string",
+      "title": "Disabled categories",
+      "description": "Comma-separated rule categories to skip (e.g. deploy,docker). The git push check cannot be disabled. See the README for the list of categories",
+      "default": ""
+    },
+    "extra_rules": {
+      "type": "string",
+      "title": "Extra rules file",
+      "description": "Path to a JSON file with your own rules. See the README for the format. If it cannot be read or is invalid, every Bash command asks for confirmation",
+      "default": ""
+    }
+  }
+}

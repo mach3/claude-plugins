@@ -1,0 +1,17 @@
+{
+  "name": "mach3",
+  "owner": {
+    "name": "mach3"
+  },
+  "metadata": {
+    "description": "Claude Code plugins by mach3"
+  },
+  "plugins": [
+    {
+      "name": "agent-guard",
+      "source": "./plugins/agent-guard",
+      "description": "A PreToolUse hook that denies or asks about dangerous Bash commands an AI agent runs",
+      "category": "security"
+    }
+  ]
+}

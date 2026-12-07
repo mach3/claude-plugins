@@ -1,0 +1,17 @@
+{
+  "description": "Check Bash commands before they run: deny dangerous operations and ask about ones that need confirmation",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
