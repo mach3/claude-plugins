@@ -43,7 +43,11 @@ To use it as a team, add this to the project's `.claude/settings.json`:
 }
 ```
 
-Each member runs `claude plugin install agent-guard@mach3 --scope project` once per clone. Auto-update is off by default for third-party marketplaces, so pull updates with `claude plugin marketplace update mach3`.
+Each member runs `claude plugin install agent-guard@mach3 --scope project` once per clone.
+
+### Updating
+
+Auto-update is off by default for third-party marketplaces. To update by hand, run `claude plugin update agent-guard@mach3`, then run `/reload-plugins` or start a new session. To update automatically, open `/plugin`, go to the **Marketplaces** tab, select `mach3` and turn auto-update on.
 
 ## Configuration (userConfig)
 
@@ -136,6 +140,8 @@ python3 -m unittest -v
 ```
 
 Tests that depend on git state clone this repository into a temporary directory. To run them before there are any commits, set `AGENT_GUARD_TEST_SOURCE` to the path of another repository.
+
+`plugin.json` has no `version` on purpose. Claude Code then uses the commit of the plugin's directory as its version, so every change merged into `main` reaches users on their next update. With a fixed `version`, users keep their cached copy until the string changes.
 
 ## License
 
