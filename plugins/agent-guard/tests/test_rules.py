@@ -7,7 +7,10 @@ import unittest
 from helpers import decide
 from agent_guard.config import Config, ConfigError, load_config
 
-CWD = os.path.realpath(tempfile.gettempdir())
+# A directory below the temp dir: on Linux the temp dir is /tmp, a top-level directory the filesystem rules
+# treat as too broad to delete from
+_TMP = tempfile.TemporaryDirectory(prefix="agent-guard-")
+CWD = os.path.realpath(_TMP.name)
 
 
 class RuleTestCase(unittest.TestCase):
