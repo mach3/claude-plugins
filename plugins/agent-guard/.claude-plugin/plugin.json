@@ -1,6 +1,5 @@
 {
   "name": "agent-guard",
-  "version": "0.1.0",
   "description": "A PreToolUse hook that checks the Bash commands an AI agent runs and denies or asks about pushes to the default branch, force pushes, broad deletions, destructive infrastructure operations and more",
   "author": {
     "name": "mach3"
