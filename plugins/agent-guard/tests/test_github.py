@@ -223,8 +223,13 @@ class CreateTest(GithubTestCase):
     def test_pr_create_differing_from_upstream(self):
         # The upstream is the same branch on a remote, at another commit
         self.stub()
-        run_git("update-ref", "refs/remotes/origin/feat/behind", "HEAD", cwd=self.repo)
-        run_git("checkout", "--quiet", "-B", "feat/behind", "HEAD~1", cwd=self.repo)
+        # A child of HEAD made on the spot, so the test needs no history (CI clones shallowly)
+        child = subprocess.run(
+            ["git", "-c", "user.name=test", "-c", "user.email=test@example.com", "commit-tree", "HEAD^{tree}",
+             "-p", "HEAD", "-m", "ahead"],
+            cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+        run_git("update-ref", "refs/remotes/origin/feat/behind", child, cwd=self.repo)
+        run_git("checkout", "--quiet", "-B", "feat/behind", "HEAD", cwd=self.repo)
         self.addCleanup(run_git, "checkout", "--quiet", "feat/x", cwd=self.repo)
         self.git_config("branch.feat/behind.remote", "origin")
         self.git_config("branch.feat/behind.merge", "refs/heads/feat/behind")
