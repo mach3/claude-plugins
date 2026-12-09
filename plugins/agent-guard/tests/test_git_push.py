@@ -215,6 +215,19 @@ class ReviewRegressionTest(RepoTestCase):
         self.assertEqual(decide("cd $DIR && git p1", self.repo), "ask")
         self.assertEqual(decide("cd $DIR && git status", self.repo), "allow")
 
+    def test_git_run_through_another_command(self):
+        # The first word of an argument is git, or a git-<name> program
+        self.assertDecisions("ask", [
+            "watch git push origin main", "watch 'git push origin main'",
+            "watch /usr/libexec/git-core/git-push origin main", "parallel ::: 'git push origin main'",
+            "watch ./git-push.sh origin main",
+        ])
+        # A file name that merely starts with git is not git
+        self.assertDecisions("allow", [
+            "sed -n 60,125p hooks/agent_guard/git_push.py", "cat hooks/agent_guard/git_push.py",
+            "grep -n push hooks/agent_guard/git_push.py", "grep push github.py",
+        ])
+
 
 class HeredocTest(RepoTestCase):
     def test_heredoc_body_is_data(self):

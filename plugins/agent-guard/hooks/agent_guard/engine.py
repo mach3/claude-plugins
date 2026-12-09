@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 
-from . import filesystem, git_push
+from . import filesystem, git_push, github
 from .decision import Decision, Verdict
 from .rules import command_name
 from .shell import (
@@ -34,6 +34,9 @@ XARGS_OPTS_WITH_ARG = {"-I", "-J", "-L", "-n", "-P", "-R", "-S", "-s", "-d", "-E
                        "--max-args", "--max-procs", "--max-lines", "--max-chars", "--delimiter", "--arg-file",
                        "--process-slot-var"}
 GIT_ENV_SENSITIVE_NAME = re.compile(r"^-*GIT_(DIR|WORK_TREE|NAMESPACE|EXEC_PATH|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
+# git itself, or a program or script named git-<...> (git-push, /usr/libexec/git-core/git-push, git-push.sh),
+# but not a file that merely starts with git (git_push.py, github.py)
+GIT_PROGRAM = re.compile(r"^git(-.*)?$")
 
 
 def evaluate(command, cwd, config):
@@ -41,7 +44,27 @@ def evaluate(command, cwd, config):
     verdict.origin_cwd = cwd
     git_push.start_budget()
     _check_command(command, cwd, config, verdict, 0)
-    return verdict.best
+    if verdict.best is None or not (config.trust_own_issues_and_prs
+                                    or config.trust_own_issues_and_prs_unrecognized is not None):
+        return verdict.best
+    return _trust_own_issues_and_prs(command, cwd, config, verdict)
+
+
+def _trust_own_issues_and_prs(command, cwd, config, verdict):
+    """Apply the trust_own_issues_and_prs exemption to a command whose every decision came from gh.pr-write or
+    gh.issue-write. Returns None when the ask is removed, otherwise the best decision with the reason extended."""
+    best = verdict.best
+    kind = github.kind_of(verdict.decisions)
+    if kind is None:
+        return best
+    unrecognized = config.trust_own_issues_and_prs_unrecognized
+    if unrecognized is not None:
+        why = f'value "{unrecognized}" not recognized'
+    else:
+        exempt, why = github.check(command, cwd, kind)
+        if exempt:
+            return None
+    return Decision(best.decision, f"{best.reason} [trust_own_issues_and_prs: {why}]", rule=best.rule)
 
 
 def _mentions_guarded(text, config):
@@ -135,8 +158,14 @@ def _check_segment(raw, previous, state, config, verdict, depth):
         for embedded in _git_embedded_commands(seg) + git_push.config_override_commands(seg):
             _check_command(embedded, cwd, config, verdict, depth + 1)
         git_push.check_git(seg, cwd, config.protected)
-    elif state["mentions_push"] and any(os.path.basename(tok).startswith("git") for tok in seg[1:]):
+    elif state["mentions_push"] and any(_names_git(tok) for tok in seg[1:]):
         raise Decision("ask", f"git push may be run through {head}")
+
+
+def _names_git(token):
+    """Whether the first word of token runs git (watch git push ..., parallel ::: 'git push ...')."""
+    words = token.split(None, 1)
+    return GIT_PROGRAM.match(os.path.basename(words[0] if words else "")) is not None
 
 
 def _check_shell(seg, previous, state, config, verdict, depth):
@@ -225,7 +254,7 @@ def _check_rules(seg, cwd, config, verdict, depth, from_stdin):
         args = cand[1:]
         for rule in config.rules:
             if rule.matches(name, args):
-                verdict.add(Decision(rule.decision, f"{rule.reason} ({rule.id})"))
+                verdict.add(Decision(rule.decision, f"{rule.reason} ({rule.id})", rule=rule))
         if name == "rm" and "filesystem" not in config.disabled:
             filesystem.check_rm(args, cwd, verdict, from_stdin=from_stdin, origin=verdict.origin_cwd)
         elif name == "find":

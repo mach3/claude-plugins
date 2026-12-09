@@ -56,6 +56,7 @@ Auto-update is off by default for third-party marketplaces. To update by hand, r
 | `protected_branches` | Extra branches to protect from pushes. main, master and the branch origin/HEAD points to are always protected | `develop,release` |
 | `disabled_categories` | Categories to skip. The git push check cannot be disabled | `deploy,docker` |
 | `extra_rules` | Path to a JSON file with your own rules | `~/.config/agent-guard/rules.json` |
+| `trust_own_issues_and_prs` | Off by default. When on, creating issues and PRs in the current repository and editing your own on github.com run without confirmation. See [Trusting your own issues and PRs](#trusting-your-own-issues-and-prs) | `true` |
 
 ### Categories
 
@@ -121,6 +122,25 @@ Write an array of rules in the JSON file named by `extra_rules`. Extra rules can
 
 If the file cannot be read or is malformed, every Bash command asks.
 
+### Trusting your own issues and PRs
+
+When an agent already shows you the exact text and asks before it creates or edits an issue or PR, the hook's prompt asks a second time. With `trust_own_issues_and_prs` on, these commands run without the hook asking:
+
+- `gh pr create` and `gh issue create` without `-R` / `--repo`. `gh pr create` also needs the current branch to be pushed: its upstream must be the same branch on a remote, and `HEAD` must equal it, because otherwise `gh pr create` may push the branch itself
+- `gh pr edit|ready|close|reopen` and `gh issue edit|close|reopen` on an issue or PR that you authored on github.com. The hook runs `gh <pr|issue> view <target> --json author,url` with the same target and `--repo` as the command (for a PR with no target, the current branch's PR), and compares the author with `gh api --hostname github.com user`
+
+Everything else keeps asking, with the reason in the prompt:
+
+- `gh pr comment|review` and `gh issue comment`, which notify other people even on your own item
+- `gh pr lock|unlock` and `gh issue lock|unlock|delete|transfer|pin|unpin`
+- `close` / `reopen` with `-c` / `--comment`, and `gh pr close` with `-d` / `--delete-branch` (`--delete-branch=false` is fine)
+- creation with `-R` / `--repo`, `gh pr create` with `-H` / `--head`, and `gh pr create` on a branch with no upstream, a local upstream, an upstream of another name, or one that differs from it
+- anything other than a single plain `gh pr …` / `gh issue …` command: `gh` combined with other commands, prefix variables (`GH_REPO=… gh …`), wrappers, a path to `gh`, a global flag before `pr` / `issue` (`gh -R o/r pr edit …`), any `$` or backtick in the command, a redirection target or a heredoc body whose delimiter is not quoted, and any unquoted `{`, `*`, `?` or `[` (brace expansion and globs). So `--body "$(cat …)"` asks; write the body with `--body-file -` and a heredoc with a quoted delimiter (`<<'EOF'`), whose body may contain anything
+- flags the hook does not know for that subcommand (the list follows gh 2.106.1), short flags in a cluster or with an attached value (`-tTitle`), `--`, `-R` / `--repo` given more than once, and more than one target (`gh issue edit 1 2`)
+- any case where the author cannot be determined: `gh` missing or not signed in, no network, a lookup that times out, a target URL or `--repo` on a host other than github.com, or an item that is not on github.com
+
+`gh pr merge` stays denied, and `gh api`, `gh repo`, `gh release` and `gh secret` are unchanged. With the option off, every decision and reason is the same as without it. If the value is not recognized as on or off, the option stays off and the prompt says so.
+
 ## Limitations
 
 - **It is not a security boundary.** The hook runs with the user's privileges and stops when the plugin is disabled or `disableAllHooks` is set. It cannot stop someone who deliberately evades it. To protect the default branch reliably, also use GitHub branch protection
@@ -131,6 +151,8 @@ If the file cannot be read or is malformed, every Bash command asks.
 - **The default branch is found through `origin/HEAD`.** Without `origin/HEAD`, as in a repository made with `git init` and `git remote add`, a default branch other than main / master and `protected_branches` (develop, for example) is not protected. Set it with `git remote set-head origin --auto`
 - When the hook times out (15 seconds), Claude Code runs the command. To avoid that, git queries stop after 3 seconds each and 8 seconds in total, and stopping results in ask. Commands longer than 100 KB ask without being analysed
 - `git subtree push` and `git send-pack`, which push without git push, ask without analysing where they push to
+- **"The current repository" is the one `gh` picks.** That is the repository set with `gh repo set-default`, or otherwise one chosen from the git remotes. In a fork clone where that is the parent repository, `gh issue create` / `gh pr create` without `-R` post there without asking. Point the default at your fork, or leave the option off in such clones
+- **`trust_own_issues_and_prs` depends on `gh`.** `gh` must be on the hook's `PATH` and signed in to github.com. Each edit it exempts costs two lookups on GitHub, run at the same time. Each stops after 4 seconds (plus up to 1 second to clean up), and stopping results in ask. GitHub Enterprise is not supported. If a shell profile sets `GH_REPO` or `GH_HOST` only for the Bash tool, the hook may look up a different repository than the one the command edits, so don't set them that way while the option is on
 
 ## Development
 

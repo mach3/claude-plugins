@@ -26,6 +26,12 @@
       "title": "Extra rules file",
       "description": "Path to a JSON file with your own rules. See the README for the format. If it cannot be read or is invalid, every Bash command asks for confirmation",
       "default": ""
+    },
+    "trust_own_issues_and_prs": {
+      "type": "boolean",
+      "title": "Trust your own issues and PRs",
+      "description": "Off by default. When on, creating an issue or PR in the current repository and editing, closing or reopening an issue or PR you authored on github.com run without confirmation. See the README for what still asks",
+      "default": false
     }
   }
 }

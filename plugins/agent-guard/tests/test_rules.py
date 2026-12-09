@@ -292,6 +292,22 @@ class ConfigTest(RuleTestCase):
         self.assertEqual(config.protected, {"develop", "release"})
         self.assertEqual(config.disabled, {"deploy", "docker"})
 
+    def test_trust_own_issues_and_prs_option(self):
+        key = "CLAUDE_PLUGIN_OPTION_TRUST_OWN_ISSUES_AND_PRS"
+        for raw in ["true", "1", "yes", "on", " TRUE ", "On"]:
+            with self.subTest(raw=raw):
+                config = load_config({key: raw})
+                self.assertTrue(config.trust_own_issues_and_prs)
+                self.assertIsNone(config.trust_own_issues_and_prs_unrecognized)
+        for env in [{}, {key: ""}, {key: "false"}, {key: "0"}, {key: "no"}, {key: " OFF "}]:
+            with self.subTest(env=env):
+                config = load_config(env)
+                self.assertFalse(config.trust_own_issues_and_prs)
+                self.assertIsNone(config.trust_own_issues_and_prs_unrecognized)
+        config = load_config({key: "enabled"})
+        self.assertFalse(config.trust_own_issues_and_prs)
+        self.assertEqual(config.trust_own_issues_and_prs_unrecognized, "enabled")
+
     def _rules_file(self, content):
         fd, path = tempfile.mkstemp(suffix=".json")
         with os.fdopen(fd, "w") as f:
