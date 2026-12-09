@@ -115,7 +115,7 @@ def _skip_word(command, i):
     return i
 
 
-def preprocess(command):
+def preprocess(command, keep_heredoc_operators=True, expanded=None):
     """Read the command one character at a time, tracking quotes, and turn it into one line that is easy to check.
 
     - Remove comments (from a # at the start of a word to the end of the line)
@@ -123,7 +123,10 @@ def preprocess(command):
     - Turn newlines outside quotes into command separators (;). Newlines inside quotes are kept
     - Remove redirections (> file, 2>&1, < file, ...) together with their targets
     - Remove heredoc bodies. A body is usually data (a commit message, for example).
-      Only bodies passed to a shell (bash <<EOF, cat <<EOF | sh) are returned, to be checked separately
+      Only bodies passed to a shell (bash <<EOF, cat <<EOF | sh) are returned, to be checked separately.
+      The operator itself (<<'EOF') stays in the line unless keep_heredoc_operators is False
+    - When expanded is a list, append to it the removed text that the shell still expands: redirection targets
+      and the bodies of heredocs whose delimiter is not quoted (<<EOF, but not <<'EOF')
 
     Returns: (the cleaned command string, the list of heredoc bodies that are passed to a shell)
     """
@@ -198,7 +201,7 @@ def preprocess(command):
             continue
         if c == "\n":
             text = "".join(line)
-            for pos, end, delimiter, strip_tabs in pending:
+            for pos, end, delimiter, strip_tabs, expands in pending:
                 body = []
                 j = i + 1
                 while j <= n:
@@ -210,6 +213,8 @@ def preprocess(command):
                         break
                     body.append(current)
                 i = j - 1
+                if expanded is not None and expands:
+                    expanded.append("\n".join(body))
                 if _feeds_shell(text[:pos], text[end:]):
                     shell_bodies.append("\n".join(body))
             pending = []
@@ -227,8 +232,9 @@ def preprocess(command):
             m = HEREDOC.match(command, i)
             if m:
                 pos = length
-                emit(m.group(0))
-                pending.append((pos, pos + len(m.group(0)), m.group(3), m.group(1) == "-"))
+                operator = m.group(0) if keep_heredoc_operators else " "
+                emit(operator)
+                pending.append((pos, pos + len(operator), m.group(3), m.group(1) == "-", not m.group(2)))
                 i = m.end()
                 continue
         # Redirections. A numbered one such as 2>&1 counts only when the digits start a word.
@@ -245,7 +251,10 @@ def preprocess(command):
                 while i < n and (command[i].isdigit() or command[i] == "-"):
                     i += 1
             else:
+                start = i
                 i = _skip_word(command, i)
+                if expanded is not None:
+                    expanded.append(command[start:i])
             emit(" ")
             continue
         emit(c)

@@ -7,6 +7,8 @@ from .catalog import RULES
 from .rules import Rule
 
 PREFIX = "CLAUDE_PLUGIN_OPTION_"
+TRUE_VALUES = {"true", "1", "yes", "on"}
+FALSE_VALUES = {"", "false", "0", "no", "off"}
 
 
 class ConfigError(Exception):
@@ -14,14 +16,31 @@ class ConfigError(Exception):
 
 
 class Config:
-    def __init__(self, protected=(), disabled=(), rules=None):
+    """trust_own_issues_and_prs: whether the option is on.
+    trust_own_issues_and_prs_unrecognized: the raw value when it was neither on nor off (the option is then off).
+    """
+
+    def __init__(self, protected=(), disabled=(), rules=None, trust_own_issues_and_prs=False,
+                 trust_own_issues_and_prs_unrecognized=None):
         self.protected = set(protected)
         self.disabled = set(disabled)
         self.rules = [r for r in (RULES if rules is None else rules) if r.category not in self.disabled]
+        self.trust_own_issues_and_prs = trust_own_issues_and_prs
+        self.trust_own_issues_and_prs_unrecognized = trust_own_issues_and_prs_unrecognized
 
 
 def _items(value):
     return [s for s in re.split(r"[,\s]+", value or "") if s]
+
+
+def _boolean(raw):
+    """Read a boolean option. Returns (on, the raw value when it is not recognized)."""
+    value = (raw or "").strip().lower()
+    if value in TRUE_VALUES:
+        return True, None
+    if value in FALSE_VALUES:
+        return False, None
+    return False, raw
 
 
 def load_rules_file(path):
@@ -47,8 +66,11 @@ def load_config(env=None):
     extra = (env.get(PREFIX + "EXTRA_RULES") or "").strip()
     if extra:
         rules += load_rules_file(os.path.expanduser(extra))
+    trust_own, unrecognized = _boolean(env.get(PREFIX + "TRUST_OWN_ISSUES_AND_PRS"))
     return Config(
         protected=_items(env.get(PREFIX + "PROTECTED_BRANCHES")),
         disabled=_items(env.get(PREFIX + "DISABLED_CATEGORIES")),
         rules=rules,
+        trust_own_issues_and_prs=trust_own,
+        trust_own_issues_and_prs_unrecognized=unrecognized,
     )
