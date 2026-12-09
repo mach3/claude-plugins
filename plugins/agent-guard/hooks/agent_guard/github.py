@@ -255,9 +255,16 @@ def _check_create(invocation, cwd):
         if len(lines) != 4:
             raise NotExempt("the current branch has no upstream, so gh pr create may push it")
         head, upstream, head_ref, upstream_ref = lines
-        branch = head_ref[len("refs/heads/"):] if head_ref.startswith("refs/heads/") else None
-        # The upstream must be the same branch on a remote; a local upstream or another branch proves no push
-        if not branch or not upstream_ref.startswith("refs/remotes/") or not upstream_ref.endswith("/" + branch):
+        # The upstream must be the same branch on a remote; a local upstream or another branch proves no push.
+        # branch.<name>.merge names the remote branch exactly, which the tracking ref's path alone does not
+        # (refs/remotes/origin/other/feat could be origin's other/feat or a remote named origin/other).
+        merge = None
+        if head_ref.startswith("refs/heads/") and upstream_ref.startswith("refs/remotes/"):
+            try:
+                merge = git_push.git(["config", f"branch.{head_ref[len('refs/heads/'):]}.merge"], cwd)
+            except Decision as d:
+                raise NotExempt(d.reason)
+        if merge != head_ref:
             raise NotExempt(f"the upstream {upstream_ref} is not the current branch on a remote, "
                             "so gh pr create may push it")
         if head != upstream:

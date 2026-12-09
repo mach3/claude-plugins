@@ -212,7 +212,9 @@ class CreateTest(GithubTestCase):
     def test_pr_create_whose_upstream_is_not_the_same_branch_on_a_remote(self):
         # HEAD equals the upstream, but gh would still push: the upstream is local, or another branch
         self.stub()
-        for branch, start in [("feat/local", "main"), ("develop", "origin/main")]:
+        # origin/other/topic ends with /topic, but it is origin's other/topic, not topic
+        run_git("update-ref", "refs/remotes/origin/other/topic", "HEAD", cwd=self.repo)
+        for branch, start in [("feat/local", "main"), ("develop", "origin/main"), ("topic", "origin/other/topic")]:
             with self.subTest(branch=branch):
                 run_git("checkout", "--quiet", "--track", "-B", branch, start, cwd=self.repo)
                 self.addCleanup(run_git, "checkout", "--quiet", "feat/x", cwd=self.repo)
@@ -286,11 +288,19 @@ class EvaluateTest(GithubTestCase):
         self.assertEqual(stub.calls, [])
 
     def test_denials_stay(self):
+        # Every gh deny case in test_rules.py, with the option on
         self.stub()
         self.assertDecisions("deny", [
-            "gh pr merge 3", "gh pr merge --squash --auto 1", "gh repo delete o/r --yes",
+            "gh pr merge 1", "gh pr merge --squash --auto 1", "gh repo delete o/r --yes",
             "gh pr create --fill && gh pr merge 1", "sudo gh pr merge 1",
-            "gh api -X PUT repos/o/r/pulls/1/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            "gh api graphql -F query=@merge.graphql -f q='mutation{deleteRef(input:{}){clientMutationId}}'",
+            "gh api -X PUT repos/o/r/pulls/1/merge", "gh api -X DELETE repos/o/r/git/refs/heads/main",
+            "gh api -X PATCH repos/o/r/git/refs/heads/main -F sha=abc -F force=true",
+            "ls | xargs bash -c 'gh pr merge 1'", "echo 1 | xargs -I{} eval 'gh pr merge {}'",
+            "if [ -d x ]; then gh pr merge 12 --squash; fi", "while true; do gh pr merge 1; done",
+            "timeout 60 bash <<'EOF'\ngh pr merge 1\nEOF", "cat <<'EOF' | sudo bash\ngh pr merge 1\nEOF",
+            'git -c core.pager="gh pr merge 1" log', 'git -c credential.helper="!gh pr merge 1" fetch',
         ], config=ON)
 
     def test_unrecognized_value(self):
