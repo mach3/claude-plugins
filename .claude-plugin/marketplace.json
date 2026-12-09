@@ -12,6 +12,12 @@
       "source": "./plugins/agent-guard",
       "description": "A PreToolUse hook that denies or asks about dangerous Bash commands an AI agent runs",
       "category": "security"
+    },
+    {
+      "name": "flow",
+      "source": "./plugins/flow",
+      "description": "Skills for the everyday development flow: commit the working tree split by concern",
+      "category": "development"
     }
   ]
 }

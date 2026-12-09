@@ -12,6 +12,7 @@ claude plugin install <plugin>@mach3
 | Plugin | Description |
 |---|---|
 | [agent-guard](plugins/agent-guard) | A PreToolUse hook that denies or asks about dangerous Bash commands an AI agent runs |
+| [flow](plugins/flow) | Skills for the everyday development flow: commit the working tree split by concern |
 
 ## Layout
 

@@ -27,3 +27,22 @@ jobs:
       - name: Run tests
         working-directory: plugins/agent-guard/tests
         run: python3 -m unittest -v
+
+  flow:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        python: ["3.9", "3.x"]
+        exclude:
+          - os: ubuntu-latest
+            python: "3.9"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run tests
+        working-directory: plugins/flow/tests
+        run: python3 -m unittest -v
