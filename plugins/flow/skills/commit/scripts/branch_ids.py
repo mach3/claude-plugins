@@ -3,12 +3,15 @@
 
 usage: branch_ids.py [BRANCH]
   Without BRANCH, reads the current branch with `git branch --show-current`.
+  Either way, reads the recent commit subjects of the current repository.
 
 Prints one JSON object:
   branch          the branch name ("" when HEAD is detached)
   prefix          ticket number, version or date to put before the message, or null
   prefix_kind     "ticket", "version", "date" or null
-  confirm_prefix  true when the user must be asked before using the prefix
+  confirm_prefix  true when the user must be asked before using the prefix: always
+                  for a version or a date, and for a ticket whose key (PROJ in
+                  PROJ-123) starts none of the last HISTORY commit subjects
   issue           GitHub issue number to append as " (#N)", or null
 """
 import json
@@ -23,9 +26,18 @@ DATE = re.compile(r"\d{4}[-/]?\d{2}[-/]?\d{2}")
 # Prefix candidates in priority order: the first kind that matches wins.
 PREFIX_KINDS = (("ticket", TICKET), ("version", VERSION), ("date", DATE))
 TOKEN = re.compile(r"[^/_-]+")
+# How many recent commit subjects show whether a ticket key is in use.
+HISTORY = 50
 
 
-def parse(branch):
+def key_in_use(ticket, subjects):
+    """Whether a recent subject starts with the ticket's key, e.g. "PROJ-1 fix: ..."."""
+    starts = re.compile(re.escape(ticket.rsplit("-", 1)[0]) + r"-[0-9]+\b")
+    return any(starts.match(s) for s in subjects)
+
+
+def parse(branch, subjects=()):
+    """subjects: recent commit subjects, newest first."""
     # In priority order, so the first match is the prefix.
     matches = [(name, m) for name, p in PREFIX_KINDS for m in p.finditer(branch)]
     kind, prefix = (matches[0][0], matches[0][1].group(0)) if matches else (None, None)
@@ -49,7 +61,10 @@ def parse(branch):
         "branch": branch,
         "prefix": prefix,
         "prefix_kind": kind,
-        "confirm_prefix": kind in ("version", "date"),
+        # Words such as UTF-8 or HTTP-2 look like tickets; trust a ticket only
+        # when the repository already uses its key as a commit prefix.
+        "confirm_prefix": kind in ("version", "date")
+        or (kind == "ticket" and not key_in_use(prefix, subjects)),
         "issue": issue,
     }
 
@@ -65,12 +80,22 @@ def current_branch():
     return result.stdout.strip()
 
 
+def recent_subjects():
+    # No commits yet, or git failing, leaves the list empty: tickets are then
+    # confirmed, which is the safe side.
+    result = subprocess.run(
+        ["git", "log", "--format=%s", "-%d" % HISTORY],
+        capture_output=True, text=True, errors="replace", check=False,
+    )
+    return result.stdout.splitlines() if result.returncode == 0 else []
+
+
 def main(argv):
     if len(argv) > 2:
         sys.stderr.write("usage: branch_ids.py [BRANCH]\n")
         return 2
     branch = argv[1] if len(argv) == 2 else current_branch()
-    print(json.dumps(parse(branch), ensure_ascii=False))
+    print(json.dumps(parse(branch, recent_subjects()), ensure_ascii=False))
     return 0
 
 

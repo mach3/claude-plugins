@@ -118,7 +118,7 @@ It prints JSON:
 ```
 
 - **`prefix`** goes before the message. It is a ticket number (`feature/PROJ-123-add-login` → `PROJ-123`), or failing that a version (`release/v2.1.0` → `v2.1.0`), or failing that a date (`deploy/20260319-fix` → `20260319`)
-- **`confirm_prefix`** is true for a version or a date, which may not be meant as a prefix. Ask whether to use it, as part of the plan in plan mode. A ticket number is used without asking
+- **`confirm_prefix`** is true when the prefix may not be meant as one: a version, a date, or a ticket whose key (`PROJ` in `PROJ-123`) the repository's recent commit messages do not start with, such as `UTF-8` in `fix/UTF-8-decoding`. Ask whether to use it, as part of the plan in plan mode. Otherwise use it without asking
 - **`issue`** is appended as ` (#42)` without asking. The script already leaves out digits that belong to a ticket, a version or a date
 
 ### Message

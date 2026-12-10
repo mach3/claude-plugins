@@ -26,7 +26,7 @@ The messages take a prefix and an issue number from the branch name:
 
 | Branch | Message |
 |---|---|
-| `feat/PROJ-123-add-login` | `PROJ-123 feat: add login` |
+| `feat/PROJ-123-add-login` | `PROJ-123 feat: add login` (asks first unless recent commits already start with `PROJ-`) |
 | `fix/42-login-redirect` | `fix: fix the login redirect (#42)` |
 | `release/v2.1.0` | `v2.1.0 fix: ...` (asks first) |
 
