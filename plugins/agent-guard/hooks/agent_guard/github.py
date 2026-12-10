@@ -1,5 +1,6 @@
 """The trust_own_issues_and_prs exemption: let a plain gh pr / gh issue write through without asking when it
-creates an issue or PR in the current repository, or edits one the authenticated user authored on github.com.
+creates an issue or PR in the current repository, edits one the authenticated user authored on github.com, or
+comments on one the authenticated user authored in the current repository.
 
 Policy: exempt only what can be established; anything else stays ask, with the reason saying why.
 
@@ -10,8 +11,10 @@ Policy: exempt only what can be established; anything else stays ask, with the r
   one it picks without an argument. Never while GH_REPO is set, which makes gh create where the remotes do not say.
   gh pr create also needs HEAD to equal its upstream (already pushed), because gh pr create may push the branch
   itself, which would bypass the protected-branch check in git_push.py.
-- Edits: the target is looked up with `gh <kind> view` and its author compared with `gh api user`. Lookups go to
-  github.com only: a URL selector or --repo naming another host is never queried.
+- Edits and comments: the target is looked up with `gh <kind> view` and its author compared with `gh api user`.
+  Lookups go to github.com only: a URL selector or --repo naming another host is never queried. A comment (gh <kind>
+  comment, or close / reopen with --comment) also needs the target to be in the repository `gh repo view` picks,
+  so that comments are posted only in the current repository (their text may still mention people elsewhere).
 """
 import json
 import os
@@ -59,6 +62,8 @@ _HOST = r"(?i:github\.com)"
 CREATE_REPO = re.compile(
     rf"{_NAME}|{_HOST}/{_NAME}|https://{_HOST}/{_NAME}(\.git)?/?|git@{_HOST}:{_NAME}(\.git)?")
 GITHUB_REPO_URL = re.compile(rf"https://github\.com/{_NAME}")
+# The repository gh picks without an argument: creation and comments are held to it
+CURRENT_REPO_VIEW = ["repo", "view", "--json", "url"]
 NOUN = {"pr": "PR", "issue": "issue"}
 A_NOUN = {"pr": "a PR", "issue": "an issue"}
 TOO_SLOW = "gh answered too slowly, so the lookup was stopped"
@@ -94,6 +99,11 @@ def _spellings(flags):
 
 REPO = ["-R --repo"]
 HELP = ["--help"]
+# gh pr comment and gh issue comment take the same flags. --delete-last cannot be undone, and --editor / --web
+# write the text where the agent cannot show it first. --yes only acts with --delete-last.
+COMMENT_VALUES = ["--attach", "-b --body", "-F --body-file"]
+COMMENT_BOOLEANS = ["--create-if-none", "--delete-last", "-e --editor", "--edit-last", "-w --web", "--yes"]
+COMMENT_REFUSED = ["--delete-last", "--editor", "--web"]
 SUBCOMMANDS = {
     ("pr", "create"): Spec(
         values=["-a --assignee", "--attach", "-B --base", "-b --body", "-F --body-file", "-H --head",
@@ -110,8 +120,10 @@ SUBCOMMANDS = {
         selectors=(0, 1)),
     ("pr", "ready"): Spec(values=[], booleans=["--undo"], selectors=(0, 1)),
     ("pr", "close"): Spec(values=["-c --comment"], booleans=["-d --delete-branch"], selectors=(1, 1),
-                          refused=["--comment", "--delete-branch"]),
-    ("pr", "reopen"): Spec(values=["-c --comment"], booleans=[], selectors=(1, 1), refused=["--comment"]),
+                          refused=["--delete-branch"]),
+    ("pr", "reopen"): Spec(values=["-c --comment"], booleans=[], selectors=(1, 1)),
+    ("pr", "comment"): Spec(values=COMMENT_VALUES, booleans=COMMENT_BOOLEANS, selectors=(0, 1),
+                            refused=COMMENT_REFUSED),
     ("issue", "create"): Spec(
         values=["-a --assignee", "--attach", "--blocked-by", "--blocking", "-b --body", "-F --body-file",
                 "-l --label", "-m --milestone", "--parent", "-p --project", "--recover", "-T --template",
@@ -127,19 +139,23 @@ SUBCOMMANDS = {
         booleans=["--remove-milestone", "--remove-parent", "--remove-type"],
         selectors=(1, 1)),
     ("issue", "close"): Spec(values=["-c --comment", "--duplicate-of", "-r --reason"], booleans=[],
-                             selectors=(1, 1), refused=["--comment"]),
-    ("issue", "reopen"): Spec(values=["-c --comment"], booleans=[], selectors=(1, 1), refused=["--comment"]),
+                             selectors=(1, 1)),
+    ("issue", "reopen"): Spec(values=["-c --comment"], booleans=[], selectors=(1, 1)),
+    ("issue", "comment"): Spec(values=COMMENT_VALUES, booleans=COMMENT_BOOLEANS, selectors=(1, 1),
+                               refused=COMMENT_REFUSED),
 }
 
 
 class Invocation:
-    """A parsed plain `gh <kind> <subcommand>`: its target selector and --repo, each None when not given."""
+    """A parsed plain `gh <kind> <subcommand>`: its target selector and --repo, each None when not given, and
+    whether it posts a comment (gh <kind> comment, or close / reopen with --comment)."""
 
-    def __init__(self, kind, subcommand, selector, repo):
+    def __init__(self, kind, subcommand, selector, repo, comments):
         self.kind = kind
         self.subcommand = subcommand
         self.selector = selector
         self.repo = repo
+        self.comments = comments
 
 
 def kind_of(decisions):
@@ -192,6 +208,7 @@ def parse(command, kind):
 
     selectors = []
     repo = None
+    comments = seg[2] == "comment"
     rest = seg[3:]
     i = 0
     while i < len(rest):
@@ -223,10 +240,12 @@ def parse(command, kind):
             if repo is not None:
                 raise NotExempt("--repo is given more than once")
             repo = value
+        elif long == "--comment":
+            comments = True
     low, high = spec.selectors
     if not low <= len(selectors) <= high:
         raise NotExempt(f"gh {kind} {seg[2]} needs {_count(low, high)} {NOUN[kind]} to be exempted")
-    return Invocation(kind, seg[2], selectors[0] if selectors else None, repo)
+    return Invocation(kind, seg[2], selectors[0] if selectors else None, repo, comments)
 
 
 def _has_unquoted(command, chars):
@@ -295,16 +314,22 @@ def _check_repo(repo, cwd):
     deadline = time.monotonic() + GH_BUDGET
     # gh resolves both: without an argument it picks the default repository, and with one it reads the value
     with ThreadPoolExecutor(max_workers=2) as pool:
-        current = pool.submit(_gh, "gh repo view", ["repo", "view", "--json", "url"], cwd, deadline)
+        current = pool.submit(_gh, "gh repo view", CURRENT_REPO_VIEW, cwd, deadline)
         target = pool.submit(_gh, "gh repo view", ["repo", "view", repo, "--json", "url"], cwd, deadline)
-    current_url = _repo_url(current.result())
-    if not GITHUB_REPO_URL.fullmatch(current_url):
-        raise NotExempt("the current repository is not on github.com")
+    current_url = _current_repo_url(current.result())
     target_url = _repo_url(target.result())
     if not GITHUB_REPO_URL.fullmatch(target_url):
         raise NotExempt(f"--repo names {target_url}, which is not on github.com")
     if target_url.lower() != current_url.lower():
         raise NotExempt(f"--repo names {target_url}, not the current repository {current_url}")
+
+
+def _current_repo_url(output):
+    """The github.com URL in the output of CURRENT_REPO_VIEW. Raises NotExempt otherwise."""
+    url = _repo_url(output)
+    if not GITHUB_REPO_URL.fullmatch(url):
+        raise NotExempt("the current repository is not on github.com")
+    return url
 
 
 def _repo_url(output):
@@ -327,11 +352,14 @@ def _check_author(invocation, cwd):
     deadline = time.monotonic() + GH_BUDGET
     view = [kind, "view", *([selector] if selector else []), *(["--repo", repo] if repo else []),
             "--json", "author,url"]
-    # The two lookups do not depend on each other, so they run at the same time
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    # The lookups do not depend on each other, so they run at the same time. A comment also needs the current
+    # repository, because comments are exempted there only.
+    with ThreadPoolExecutor(max_workers=3) as pool:
         viewed = pool.submit(_gh, f"gh {kind} view", view, cwd, deadline)
         signed_in = pool.submit(_gh, "gh api user", ["api", "--hostname", "github.com", "user", "--jq", ".login"],
                                 cwd, deadline)
+        current = (pool.submit(_gh, "gh repo view", CURRENT_REPO_VIEW, cwd, deadline)
+                   if invocation.comments else None)
     try:
         data = json.loads(viewed.result())
         author = data["author"]["login"]
@@ -345,7 +373,13 @@ def _check_author(invocation, cwd):
         raise NotExempt("cannot read the signed-in github.com user")
     if author.lower() != login.lower():
         raise NotExempt(f"the {NOUN[kind]} was opened by {author}, not by {login}")
-    return f"editing your own {NOUN[kind]}"
+    if not invocation.comments:
+        return f"editing your own {NOUN[kind]}"
+    current_url = _current_repo_url(current.result())
+    item_repo = url.rsplit("/", 2)[0]
+    if item_repo.lower() != current_url.lower():
+        raise NotExempt(f"the {NOUN[kind]} is in {item_repo}, not the current repository {current_url}")
+    return f"commenting on your own {NOUN[kind]} in the current repository"
 
 
 def _gh(label, args, cwd, deadline):

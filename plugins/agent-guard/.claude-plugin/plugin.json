@@ -30,7 +30,7 @@
     "trust_own_issues_and_prs": {
       "type": "boolean",
       "title": "Trust your own issues and PRs",
-      "description": "Off by default. When on, creating an issue or PR in the current repository and editing, closing or reopening an issue or PR you authored on github.com run without confirmation. See the README for what still asks",
+      "description": "Off by default. When on, creating an issue or PR in the current repository, editing, closing or reopening (without a comment) an issue or PR you authored on github.com, and commenting on one you authored in the current repository run without confirmation. See the README for what still asks",
       "default": false
     }
   }
