@@ -91,7 +91,7 @@ Do not stage or commit anything before approval. Approving the plan approves eve
 
 For each group, in the approved order:
 
-1. `git add <the group's files>`, naming each file
+1. `git add -- <the group's files>`, naming each file. Write a name that contains `*`, `?`, `[` or `\`, or starts with `:`, as `":(literal)<file>"`, so it is not read as a pattern. For the group kept from step 2 option 1, add only the files the plan added to it: the files the user staged are committed as they staged them, and re-adding them would stage the hunks they left out
 2. [Commit the index](#commit-the-index) with the approved message
 3. Confirm the commit succeeded before moving to the next group
 
@@ -141,21 +141,15 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py <file>...
 python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py --staged
 ```
 
-It prints `{"checked": N, "findings": [...]}`. Each finding names the `file`, a `category` and a `reason`:
-
-- `secret`: secret-looking file names (`.env*`, `*.pem`, `credentials.json` and so on), and keys, tokens or hard-coded passwords in the added lines. Matched values are masked
-- `build`: `node_modules/`, `dist/`, `build/`, `vendor/`, minified files, bytecode
-- `os-editor`: `.DS_Store`, swap files, `.idea/`, `.vscode/settings.json`
-- `binary`: archives, video, disk images, and any file over 5 MB
-- `log-db`: logs, SQL dumps, database files
+It prints `{"checked": N, "findings": [...]}`. Each finding names the `file`, a `category` (`secret`, `build`, `os-editor`, `binary` or `log-db`) and a `reason`; secrets found in the added lines also carry the masked `match`.
 
 Findings are candidates. List them and ask whether to leave each file out, even in `--pre-approved` mode. Do not drop a file on your own, and do not wave a finding away without saying why.
 
-In plan mode, run the check on the files of the plan in step 5, so the warnings come with the plan. When a group later gains a file that was not in the plan, check that file before committing.
+In plan mode, run the check on the files of the plan in step 5, so the warnings come with the plan. For the group kept from step 2 option 1, check what will be committed: `check_files.py --staged <its files>`. When a group later gains a file that was not in the plan, check that file before committing.
 
 ### In `--pre-approved` mode
 
-If nothing is staged, say so and stop. Otherwise read `git diff --staged` and check that the message fits it. Add the prefix and issue number from the branch name without asking. If the message needs any other change (it plainly does not match the diff, for example), ask the user instead of changing it.
+If nothing is staged, say so and stop. Otherwise read `git diff --staged` and check that the message fits it. Add the issue number from the branch name, and the prefix when `confirm_prefix` is false, without asking; leave out either one when the message already has it. When `confirm_prefix` is true, ask whether to add the prefix. If the message needs any other change (it plainly does not match the diff, for example), ask the user instead of changing it.
 
 ### Commit
 
@@ -164,7 +158,6 @@ git commit -m "<approved message>"
 ```
 
 - Add no Co-Authored-By trailer or other metadata
-- Keep the message to one line
 
 ## Never
 

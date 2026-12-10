@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """Flag files that probably should not be committed.
 
-usage: check_files.py FILE...         check these files in the working tree
-       check_files.py --staged        check everything staged
-       check_files.py --staged FILE...  check these files as staged
-
 Paths are taken relative to the current directory. Deleted files are skipped.
 Prints one JSON object: {"checked": N, "findings": [...]}. Each finding has
 "file", "category" and "reason", and "match" (masked) for secrets found in
@@ -17,6 +13,12 @@ import os
 import re
 import subprocess
 import sys
+
+USAGE = """\
+usage: check_files.py FILE...         check these files in the working tree
+       check_files.py --staged        check everything staged
+       check_files.py --staged FILE...  check these files as staged
+"""
 
 LARGE_BYTES = 5 * 1024 * 1024
 MAX_READ_BYTES = 1024 * 1024
@@ -56,6 +58,7 @@ PATH_RULES = (
     ("log-db", "name", "*.sqlite", "database file"),
     ("log-db", "name", "*.db", "database file"),
 )
+PATH_RULES = tuple((c, k, p.lower(), r) for c, k, p, r in PATH_RULES)
 
 CONTENT_RULES = (
     ("AWS access key", re.compile(r"AKIA[0-9A-Z]{16}")),
@@ -64,7 +67,9 @@ CONTENT_RULES = (
     ("Slack token", re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}")),
     ("private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("hard-coded credential", re.compile(
-        r"(?i)\b(?:password|passwd|secret|api[_-]?key|access[_-]?token)\b"
+        # Also as part of a longer name such as DB_PASSWORD or AWS_SECRET_ACCESS_KEY.
+        r"(?i)(?<![a-z0-9])(?:[a-z0-9]+_)*"
+        r"(?:password|passwd|secret|api[_-]?key|access[_-]?token)(?:_(?:access_)?(?:key|token))?\b"
         # A quoted literal, or a bare value with no '.', '(', '$' or '{', so
         # that references such as process.env.PASSWORD are not flagged.
         r"\s*[:=]\s*(?:['\"][^\s'\"]{8,}['\"]|[^\s'\"().${}]{8,}(?=\s|$))")),
@@ -77,7 +82,6 @@ def path_findings(path):
     whole = "/".join(parts).lower()
     found = []
     for category, kind, pattern, reason in PATH_RULES:
-        pattern = pattern.lower()
         if kind == "name":
             hit = fnmatch.fnmatchcase(name, pattern)
         elif kind == "dir":
@@ -90,7 +94,7 @@ def path_findings(path):
 
 
 def mask(text):
-    return text[:6] + "…" if len(text) > 6 else "…"
+    return text[:6] + "…"  # every content rule matches more than 6 characters
 
 
 def content_findings(path, text):
@@ -104,16 +108,33 @@ def content_findings(path, text):
 
 def added_lines(diff):
     """The lines a unified diff adds, without the leading '+'."""
-    return "\n".join(
-        line[1:] for line in diff.splitlines()
-        if line.startswith("+") and not line.startswith("+++")
-    )
+    added, in_hunk = [], False
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            in_hunk = False  # file headers follow, up to the first @@
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            added.append(line[1:])
+    return "\n".join(added)
+
+
+# File names are paths, not patterns: app/[id]/page.tsx must not match app/i/page.tsx.
+GIT_ENV = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}
 
 
 def git(*args):
-    result = subprocess.run(["git", *args], capture_output=True,
+    result = subprocess.run(["git", *args], capture_output=True, env=GIT_ENV,
                             text=True, errors="replace", check=False)
     return result.returncode, result.stdout
+
+
+def git_diff(*args):
+    """A diff that must succeed: an empty diff on failure would hide findings."""
+    code, out = git("diff", "--no-color", "--no-ext-diff", "--no-textconv", *args)
+    if code != 0:
+        raise SystemExit("git diff %s failed" % " ".join(args))
+    return out
 
 
 def read_text(path):
@@ -130,21 +151,24 @@ def check(paths, staged):
     checked = 0
     for path in paths:
         if staged:
-            _, diff = git("diff", "--staged", "--no-color", "--", path)
+            diff = git_diff("--staged", "--diff-filter=d", "--", path)
             if not diff:
                 continue
             text = added_lines(diff)
+            code, size = git("cat-file", "-s", ":" + path)
+            large = code == 0 and int(size) > LARGE_BYTES
         else:
             if not os.path.isfile(path):
                 continue  # deleted, or not a file
             tracked = git("ls-files", "--error-unmatch", "--", path)[0] == 0
             if tracked and has_head:
-                text = added_lines(git("diff", "HEAD", "--no-color", "--", path)[1])
+                text = added_lines(git_diff("HEAD", "--", path))
             else:
                 text = read_text(path)
-            if os.path.getsize(path) > LARGE_BYTES:
-                findings.append({"file": path, "category": "binary",
-                                 "reason": "larger than 5 MB"})
+            large = os.path.getsize(path) > LARGE_BYTES
+        if large:
+            findings.append({"file": path, "category": "binary",
+                             "reason": "larger than 5 MB"})
         checked += 1
         findings.extend(path_findings(path))
         findings.extend(content_findings(path, text))
@@ -156,7 +180,7 @@ def main(argv):
     staged = "--staged" in args
     files = [a for a in args if a != "--staged"]
     if not files and not staged:
-        sys.stderr.write(__doc__.split("\n\n")[1] + "\n")
+        sys.stderr.write(USAGE)
         return 2
 
     code, top = git("rev-parse", "--show-toplevel")
@@ -167,8 +191,9 @@ def main(argv):
     paths = [os.path.relpath(os.path.abspath(f), top) for f in files]
     os.chdir(top)
     if staged and not paths:
-        _, out = git("diff", "--staged", "--name-only", "--diff-filter=d")
-        paths = [p for p in out.splitlines() if p]
+        # -z: names come back unquoted, even with non-ASCII characters.
+        out = git_diff("--staged", "--name-only", "-z", "--diff-filter=d")
+        paths = [p for p in out.split("\0") if p]
 
     print(json.dumps(check(paths, staged), ensure_ascii=False, indent=2))
     return 0

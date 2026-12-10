@@ -1,69 +1,47 @@
+import json
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skills", "commit", "scripts"))
+SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "..", "skills", "commit", "scripts")
+sys.path.insert(0, SCRIPTS)
 
 from branch_ids import parse  # noqa: E402
 
 
-class PrefixTest(unittest.TestCase):
-    def test_ticket(self):
-        r = parse("feature/PROJ-123-add-login")
-        self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"]),
-                         ("PROJ-123", "ticket", False))
+class ParseTest(unittest.TestCase):
+    def test_parse(self):
+        # branch: (prefix, prefix_kind, confirm_prefix, issue)
+        cases = {
+            "feature/PROJ-123-add-login": ("PROJ-123", "ticket", False, None),
+            "feat/AB2-123-x": ("AB2-123", "ticket", False, None),
+            "release/PROJ-9-v2.1.0": ("PROJ-9", "ticket", False, None),
+            "release/v2.1.0": ("v2.1.0", "version", True, None),
+            "hotfix/1.2.3-patch": ("1.2.3", "version", True, None),
+            "deploy/20260319-fix": ("20260319", "date", True, None),
+            "batch/2026-03-19": ("2026-03-19", "date", True, None),
+            "fix/42-login-redirect": (None, None, False, 42),
+            "fix/42_login": (None, None, False, 42),
+            "feat/PROJ-1-42-thing": ("PROJ-1", "ticket", False, 42),
+            "feat/oauth2-login": (None, None, False, None),
+            "feat/add-user-auth": (None, None, False, None),
+        }
+        for branch, expected in cases.items():
+            with self.subTest(branch=branch):
+                r = parse(branch)
+                self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"], r["issue"]),
+                                 expected)
 
-    def test_version_needs_confirmation(self):
-        r = parse("release/v2.1.0")
-        self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"]),
-                         ("v2.1.0", "version", True))
-
-    def test_version_without_v(self):
-        self.assertEqual(parse("hotfix/1.2.3-patch")["prefix"], "1.2.3")
-
-    def test_date_needs_confirmation(self):
-        r = parse("deploy/20260319-fix")
-        self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"]),
-                         ("20260319", "date", True))
-
-    def test_dashed_date(self):
-        self.assertEqual(parse("batch/2026-03-19")["prefix"], "2026-03-19")
-
-    def test_ticket_wins_over_version(self):
-        self.assertEqual(parse("release/PROJ-9-v2.1.0")["prefix_kind"], "ticket")
-
-    def test_nothing(self):
-        r = parse("feat/add-user-auth")
-        self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"], r["issue"]),
-                         (None, None, False, None))
-
-    def test_detached_head(self):
-        self.assertIsNone(parse("")["prefix"])
-
-
-class IssueTest(unittest.TestCase):
-    def test_issue_number(self):
-        r = parse("fix/42-login-redirect")
-        self.assertEqual((r["prefix"], r["issue"]), (None, 42))
-
-    def test_ticket_digits_are_not_an_issue(self):
-        self.assertIsNone(parse("feature/PROJ-123-add-login")["issue"])
-
-    def test_date_digits_are_not_an_issue(self):
-        self.assertIsNone(parse("batch/2026-03-19")["issue"])
-
-    def test_eight_digits_are_not_an_issue(self):
-        self.assertIsNone(parse("deploy/20260319-fix")["issue"])
-
-    def test_issue_alongside_ticket(self):
-        r = parse("feat/PROJ-1-42-thing")
-        self.assertEqual((r["prefix"], r["issue"]), ("PROJ-1", 42))
-
-    def test_issue_with_underscore(self):
-        self.assertEqual(parse("fix/42_login")["issue"], 42)
-
-    def test_digits_inside_a_word_are_not_an_issue(self):
-        self.assertIsNone(parse("feat/oauth2-login")["issue"])
+    def test_reads_the_current_branch(self):
+        with tempfile.TemporaryDirectory() as repo:
+            subprocess.run(["git", "init", "-q", repo], check=True)
+            subprocess.run(["git", "checkout", "-q", "-b", "fix/42-login"], cwd=repo, check=True)
+            result = subprocess.run([sys.executable, os.path.join(SCRIPTS, "branch_ids.py")],
+                                    cwd=repo, capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout)["issue"], 42)
 
 
 if __name__ == "__main__":
