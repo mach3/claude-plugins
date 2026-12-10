@@ -126,6 +126,16 @@ class CliTest(unittest.TestCase):
         out = self.run_script("--staged")
         self.assertEqual((out["checked"], {(f["file"], f["category"]) for f in out["findings"]}),
                          (1, {("秘密.key", "secret")}))
+        # Named explicitly, the deleted file is skipped too.
+        self.assertEqual(self.run_script("--staged", ".env"), {"checked": 0, "findings": []})
+
+    def test_external_diff_settings_are_ignored(self):
+        self.write("conf.py", "ok = 1\n")
+        self.commit("conf.py")
+        self.git("config", "diff.external", "true")  # an external diff that prints nothing
+        self.write("conf.py", "ok = 1\n" + API_KEY + "\n")
+        out = self.run_script("conf.py")
+        self.assertEqual([f["match"] for f in out["findings"]], ["api_ke…"])
 
     def test_file_name_is_not_a_pattern(self):
         self.write("app/[id]/page.tsx", "ok\n")
