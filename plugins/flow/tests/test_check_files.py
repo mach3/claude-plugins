@@ -146,6 +146,13 @@ class CliTest(unittest.TestCase):
                 self.assertIn(("data.bin", "binary"),
                               {(f["file"], f["category"]) for f in out["findings"]})
 
+    def test_git_failure_stops_instead_of_reporting_clean(self):
+        # A path outside the repository makes `git diff` fail.
+        result = subprocess.run(
+            [sys.executable, os.path.join(SCRIPTS, "check_files.py"), "--staged", "../x"],
+            cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
     def test_paths_relative_to_subdirectory(self):
         self.write("sub/.env", "X=1\n")
         out = self.run_script(".env", cwd=os.path.join(self.repo, "sub"))
