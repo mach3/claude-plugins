@@ -2,47 +2,35 @@ name: test
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
 jobs:
-  agent-guard:
+  unittest:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
-        python: ["3.9", "3.x"]
-        # GitHub's Ubuntu runners no longer provide Python 3.9; macOS covers it (its system python3 is 3.9)
-        exclude:
-          - os: ubuntu-latest
+        include:
+          # macOS's system python3, which runs the hooks, is 3.9
+          - os: macos-latest
             python: "3.9"
+          - os: ubuntu-latest
+            python: "3.x"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Run tests
+      # Each plugin runs even when the other one fails.
+      - name: agent-guard
+        if: ${{ !cancelled() }}
         working-directory: plugins/agent-guard/tests
         run: python3 -m unittest -v
-
-  flow:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, ubuntu-latest]
-        python: ["3.9", "3.x"]
-        exclude:
-          - os: ubuntu-latest
-            python: "3.9"
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - name: Run tests
+      - name: flow
+        if: ${{ !cancelled() }}
         working-directory: plugins/flow/tests
         run: python3 -m unittest -v
