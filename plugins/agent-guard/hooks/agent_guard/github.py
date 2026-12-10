@@ -6,8 +6,10 @@ Policy: exempt only what can be established; anything else stays ask, with the r
 - Only a single plain invocation (`gh pr|issue <subcommand> ...`): no other commands, prefix assignments,
   wrappers, path to gh, global flags, `$` or backtick.
 - The flags each subcommand accepts come from gh 2.106.1's --help (SUBCOMMANDS). An unknown flag asks.
-- Creation: only without -R / --repo. gh pr create also needs HEAD to equal its upstream (already pushed), because
-  gh pr create may push the branch itself, which would bypass the protected-branch check in git_push.py.
+- Creation: without -R / --repo, or with a --repo that `gh repo view` resolves to the same github.com repository as the
+  one it picks without an argument. Never while GH_REPO is set, which makes gh create where the remotes do not say.
+  gh pr create also needs HEAD to equal its upstream (already pushed), because gh pr create may push the branch
+  itself, which would bypass the protected-branch check in git_push.py.
 - Edits: the target is looked up with `gh <kind> view` and its author compared with `gh api user`. Lookups go to
   github.com only: a URL selector or --repo naming another host is never queried.
 """
@@ -30,8 +32,9 @@ RULE_KINDS = {
     "pr": next(r for r in RULES if r.id == "gh.pr-write"),
     "issue": next(r for r in RULES if r.id == "gh.issue-write"),
 }
-# Time allowed for gh lookups in one check, in seconds. Separate from git_push's budget; a single gh invocation
-# contains no git push, so the two never add up. Kept well below the hook timeout (15 seconds).
+# Time allowed for gh lookups in one check, in seconds. Separate from git_push's budget. gh pr create --repo runs its
+# git checks (two calls of at most 3 seconds) before its gh lookups (at most 4 seconds plus 1 to clean up), so the
+# two run in series and stay below the hook timeout (15 seconds).
 GH_BUDGET = 6.0
 GH_CALL_TIMEOUT = 4.0
 # gh run by the hook must never wait for input or decorate its output.
@@ -48,6 +51,14 @@ GITHUB_URL = {
 }
 URL_SCHEME = re.compile(r"^https?:", re.IGNORECASE)
 GITHUB_REPO = re.compile(r"^(github\.com/)?[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# The --repo values on creation that are looked up, matched against the whole value. Any other form asks without a
+# lookup, so that no other host is ever queried.
+_PART = r"[A-Za-z0-9_.][A-Za-z0-9_.-]*"  # never starts with -, so gh cannot read it as a flag
+_NAME = rf"{_PART}/{_PART}"
+_HOST = r"(?i:github\.com)"
+CREATE_REPO = re.compile(
+    rf"{_NAME}|{_HOST}/{_NAME}|https://{_HOST}/{_NAME}(\.git)?/?|git@{_HOST}:{_NAME}(\.git)?")
+GITHUB_REPO_URL = re.compile(rf"https://github\.com/{_NAME}")
 NOUN = {"pr": "PR", "issue": "issue"}
 A_NOUN = {"pr": "a PR", "issue": "an issue"}
 TOO_SLOW = "gh answered too slowly, so the lookup was stopped"
@@ -90,7 +101,7 @@ SUBCOMMANDS = {
                 "-t --title"],
         booleans=["-d --draft", "--dry-run", "-e --editor", "-f --fill", "--fill-first", "--fill-verbose",
                   "--no-maintainer-edit", "-w --web"],
-        selectors=(0, 0), refused=["--repo", "--head"]),
+        selectors=(0, 0), refused=["--head"]),
     ("pr", "edit"): Spec(
         values=["--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--attach", "-B --base",
                 "-b --body", "-F --body-file", "-m --milestone", "--remove-assignee", "--remove-label",
@@ -106,7 +117,7 @@ SUBCOMMANDS = {
                 "-l --label", "-m --milestone", "--parent", "-p --project", "--recover", "-T --template",
                 "-t --title", "--type"],
         booleans=["-e --editor", "-w --web"],
-        selectors=(0, 0), refused=["--repo"]),
+        selectors=(0, 0)),
     # gh issue edit accepts several issues, but more than one asks so that only one item is looked up
     ("issue", "edit"): Spec(
         values=["--add-assignee", "--add-blocked-by", "--add-blocking", "--add-label", "--add-project",
@@ -245,6 +256,8 @@ def _count(low, high):
 
 
 def _check_create(invocation, cwd):
+    if os.environ.get("GH_REPO"):
+        raise NotExempt("GH_REPO is set, so gh may create it in another repository")
     if invocation.kind == "pr":
         try:
             revisions = git_push.git(["rev-parse", "HEAD", "@{upstream}",
@@ -269,7 +282,39 @@ def _check_create(invocation, cwd):
                             "so gh pr create may push it")
         if head != upstream:
             raise NotExempt("the current branch differs from its upstream, so gh pr create may push it")
+    if invocation.repo is not None:
+        _check_repo(invocation.repo, cwd)
     return f"creating {A_NOUN[invocation.kind]} in the current repository"
+
+
+def _check_repo(repo, cwd):
+    """Raise NotExempt unless --repo names the repository gh uses without it."""
+    if not CREATE_REPO.fullmatch(repo):
+        raise NotExempt("--repo must name a github.com repository as OWNER/REPO, github.com/OWNER/REPO, "
+                        f"an https://github.com/ URL or git@github.com:OWNER/REPO: {repo!r}")
+    deadline = time.monotonic() + GH_BUDGET
+    # gh resolves both: without an argument it picks the default repository, and with one it reads the value
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        current = pool.submit(_gh, "gh repo view", ["repo", "view", "--json", "url"], cwd, deadline)
+        target = pool.submit(_gh, "gh repo view", ["repo", "view", repo, "--json", "url"], cwd, deadline)
+    current_url = _repo_url(current.result())
+    if not GITHUB_REPO_URL.fullmatch(current_url):
+        raise NotExempt("the current repository is not on github.com")
+    target_url = _repo_url(target.result())
+    if not GITHUB_REPO_URL.fullmatch(target_url):
+        raise NotExempt(f"--repo names {target_url}, which is not on github.com")
+    if target_url.lower() != current_url.lower():
+        raise NotExempt(f"--repo names {target_url}, not the current repository {current_url}")
+
+
+def _repo_url(output):
+    try:
+        url = json.loads(output)["url"]
+    except (ValueError, KeyError, TypeError):
+        url = None
+    if not isinstance(url, str):
+        raise NotExempt("cannot read the repository from gh repo view")
+    return url
 
 
 def _check_author(invocation, cwd):

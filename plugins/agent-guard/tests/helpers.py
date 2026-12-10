@@ -23,6 +23,9 @@ ISOLATED_GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 os.environ.update(ISOLATED_GIT_ENV)
 for key in [k for k in os.environ if k.startswith("CLAUDE_PLUGIN_OPTION_")]:
     del os.environ[key]
+# gh reads these; the exemption asks on GH_REPO, and GH_HOST would send lookups elsewhere
+for key in ["GH_REPO", "GH_HOST"]:
+    os.environ.pop(key, None)
 
 
 def decide(command, cwd, config=None):
