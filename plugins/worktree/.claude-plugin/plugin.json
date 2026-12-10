@@ -1,0 +1,11 @@
+{
+  "name": "worktree",
+  "description": "Set up a Git worktree for a task, copy the local files it needs, give it its own dev server port, and start Claude in it",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["git", "worktree", "herdr", "workflow"]
+}
