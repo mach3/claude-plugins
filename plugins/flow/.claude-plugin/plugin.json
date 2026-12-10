@@ -1,0 +1,11 @@
+{
+  "name": "flow",
+  "description": "Skills for the everyday development flow: commit the working tree split by concern, with messages built from the branch name",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["git", "commit", "workflow"]
+}
