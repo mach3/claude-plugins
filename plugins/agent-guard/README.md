@@ -56,7 +56,7 @@ Auto-update is off by default for third-party marketplaces. To update by hand, r
 | `protected_branches` | Extra branches to protect from pushes. main, master and the branch origin/HEAD points to are always protected | `develop,release` |
 | `disabled_categories` | Categories to skip. The git push check cannot be disabled | `deploy,docker` |
 | `extra_rules` | Path to a JSON file with your own rules | `~/.config/agent-guard/rules.json` |
-| `trust_own_issues_and_prs` | Off by default. When on, creating issues and PRs in the current repository and editing your own on github.com run without confirmation. See [Trusting your own issues and PRs](#trusting-your-own-issues-and-prs) | `true` |
+| `trust_own_issues_and_prs` | Off by default. When on, creating issues and PRs in the current repository, editing your own on github.com, and commenting on your own in the current repository run without confirmation. See [Trusting your own issues and PRs](#trusting-your-own-issues-and-prs) | `true` |
 
 ### Categories
 
@@ -124,16 +124,19 @@ If the file cannot be read or is malformed, every Bash command asks.
 
 ### Trusting your own issues and PRs
 
-When an agent already shows you the exact text and asks before it creates or edits an issue or PR, the hook's prompt asks a second time. With `trust_own_issues_and_prs` on, these commands run without the hook asking:
+When an agent already shows you the exact text and asks before it creates, edits or comments on an issue or PR, the hook's prompt asks a second time. With `trust_own_issues_and_prs` on, these commands run without the hook asking:
 
 - `gh pr create` and `gh issue create` in the current repository: without `-R` / `--repo`, or with a `-R` / `--repo` that names the same repository. For the comparison the hook runs `gh repo view --json url` (the repository `gh` picks) and `gh repo view <value> --json url` (the one the value names), and compares the two URLs without regard to case. The value must be written as `OWNER/REPO`, `github.com/OWNER/REPO`, `https://github.com/OWNER/REPO` (with or without `.git` and a trailing `/`) or `git@github.com:OWNER/REPO` (with or without `.git`). `gh pr create` also needs the current branch to be pushed: its upstream must be the same branch on a remote, and `HEAD` must equal it, because otherwise `gh pr create` may push the branch itself
 - `gh pr edit|ready|close|reopen` and `gh issue edit|close|reopen` on an issue or PR that you authored on github.com. The hook runs `gh <pr|issue> view <target> --json author,url` with the same target and `--repo` as the command (for a PR with no target, the current branch's PR), and compares the author with `gh api --hostname github.com user`
+- `gh pr comment` and `gh issue comment`, and `close` / `reopen` with `-c` / `--comment`, on an issue or PR that you authored in the current repository. The author is checked as above, and a third lookup, `gh repo view --json url` (the repository `gh` picks), must name the repository in the item's URL, compared without regard to case
 
 Everything else keeps asking, with the reason in the prompt:
 
-- `gh pr comment|review` and `gh issue comment`, which notify other people even on your own item
+- `gh pr review`, which bears on merging
 - `gh pr lock|unlock` and `gh issue lock|unlock|delete|transfer|pin|unpin`
-- `close` / `reopen` with `-c` / `--comment`, and `gh pr close` with `-d` / `--delete-branch` (`--delete-branch=false` is fine)
+- comments, and `close` / `reopen` with `-c` / `--comment`, on your own issue or PR in another repository
+- comments with `--delete-last`, which cannot be undone, or with `-e` / `--editor` or `-w` / `--web`, which write the text where it cannot be shown first (`=false` is fine)
+- `gh pr close` with `-d` / `--delete-branch` (`--delete-branch=false` is fine)
 - any `gh pr create` / `gh issue create` while `GH_REPO` is set in the hook's environment, with or without `-R` / `--repo`, because `gh` then creates in `GH_REPO`, which `gh repo view` does not follow
 - creation whose `-R` / `--repo` names another repository, a host other than github.com, or a form not listed above, and creation with `-R` / `--repo` when either repository cannot be looked up (`gh` missing or not signed in, no remote, no network, a lookup that times out). Values in other forms or naming another host are never looked up; a value without a host is looked up on the host `gh` defaults to
 - `gh pr create` with `-H` / `--head`, and `gh pr create` on a branch with no upstream, a local upstream, an upstream of another name, or one that differs from it
@@ -153,8 +156,8 @@ Everything else keeps asking, with the reason in the prompt:
 - **The default branch is found through `origin/HEAD`.** Without `origin/HEAD`, as in a repository made with `git init` and `git remote add`, a default branch other than main / master and `protected_branches` (develop, for example) is not protected. Set it with `git remote set-head origin --auto`
 - When the hook times out (15 seconds), Claude Code runs the command. To avoid that, git queries stop after 3 seconds each and 8 seconds in total, and stopping results in ask. Commands longer than 100 KB ask without being analysed
 - `git subtree push` and `git send-pack`, which push without git push, ask without analysing where they push to
-- **"The current repository" is the one `gh` picks.** That is the repository set with `gh repo set-default`, or otherwise one chosen from the git remotes. In a fork clone where that is the parent repository, `gh issue create` / `gh pr create` without `-R`, or with `-R` naming the parent, post there without asking. Point the default at your fork, or leave the option off in such clones
-- **`trust_own_issues_and_prs` depends on `gh`.** `gh` must be on the hook's `PATH` and signed in to github.com. Each edit it exempts, and each creation with `-R` / `--repo`, costs two lookups on GitHub, run at the same time. `gh pr create --repo` runs them after its git checks. Each stops after 4 seconds (plus up to 1 second to clean up), and stopping results in ask. GitHub Enterprise is not supported. `GH_REPO` in the hook's environment makes every creation ask. If a shell profile sets `GH_REPO` or `GH_HOST` only for the Bash tool, the hook does not see them and may look up a different repository than the one the command edits or creates in (with `GH_HOST`, `-R OWNER/REPO` without a host means a repository on that host), so don't set them that way while the option is on
+- **"The current repository" is the one `gh` picks.** That is the repository set with `gh repo set-default`, or otherwise one chosen from the git remotes. In a fork clone where that is the parent repository, `gh issue create` / `gh pr create` without `-R`, or with `-R` naming the parent, post there without asking, and comments on your own items in the parent repository are posted without asking too. Point the default at your fork, or leave the option off in such clones
+- **`trust_own_issues_and_prs` depends on `gh`.** `gh` must be on the hook's `PATH` and signed in to github.com. Each edit it exempts, and each creation with `-R` / `--repo`, costs two lookups on GitHub, and each comment three, run at the same time. `gh pr create --repo` runs them after its git checks. Each stops after 4 seconds (plus up to 1 second to clean up), and stopping results in ask. GitHub Enterprise is not supported. `GH_REPO` in the hook's environment makes every creation ask. If a shell profile sets `GH_REPO` or `GH_HOST` only for the Bash tool, the hook does not see them and may look up a different repository than the one the command edits, comments on or creates in (with `GH_HOST`, `-R OWNER/REPO` without a host means a repository on that host), so don't set them that way while the option is on
 
 ## Development
 
