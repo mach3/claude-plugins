@@ -18,6 +18,12 @@
       "source": "./plugins/flow",
       "description": "Skills for the everyday development flow: commit the working tree split by concern",
       "category": "development"
+    },
+    {
+      "name": "worktree",
+      "source": "./plugins/worktree",
+      "description": "Set up a Git worktree for a task, with its local files and its own port, and start Claude in it",
+      "category": "development"
     }
   ]
 }
