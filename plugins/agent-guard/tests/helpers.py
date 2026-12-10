@@ -59,6 +59,9 @@ class RepoTestCase(unittest.TestCase):
         run_git("clone", "--quiet", "--no-hardlinks", source, cls.repo, cwd=cls.tmp)
         run_git("remote", "set-url", "origin", os.path.join(cls.tmp, "no-such-remote"), cwd=cls.repo)
         run_git("checkout", "--quiet", "-B", "main", cwd=cls.repo)
+        # A clone made while the source is on main gives main an upstream; one made from a detached HEAD does not.
+        # Remove it so main has none either way (fails harmlessly when there is none).
+        subprocess.run(["git", "branch", "--unset-upstream", "main"], cwd=cls.repo, capture_output=True)
         run_git("update-ref", "refs/remotes/origin/main", "HEAD", cwd=cls.repo)
         run_git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main", cwd=cls.repo)
         run_git("checkout", "--quiet", "-b", "feat/x", cwd=cls.repo)
