@@ -21,6 +21,8 @@ ME = "mach3"
 
 
 CURRENT = "https://github.com/o/r"
+CURRENT_VIEW = ["repo", "view", "--json", "url"]
+USER_LOOKUP = ["api", "--hostname", "github.com", "user", "--jq", ".login"]
 
 
 class StubGh:
@@ -90,8 +92,7 @@ class ParseTest(GithubTestCase):
                 stub = self.stub()
                 self.assertEqual(self.check(command), (True, "editing your own PR"))
                 # The two lookups run concurrently, so their order is not fixed
-                self.assertCountEqual(stub.calls, [view + ["--json", "author,url"],
-                                                   ["api", "--hostname", "github.com", "user", "--jq", ".login"]])
+                self.assertCountEqual(stub.calls, [view + ["--json", "author,url"], USER_LOOKUP])
 
     def test_issue_subcommands(self):
         for command in ["gh issue edit 5 --add-label bug --remove-type", "gh issue close 5 -r completed",
@@ -101,10 +102,32 @@ class ParseTest(GithubTestCase):
                 self.stub()
                 self.assertEqual(self.check(command, "issue"), (True, "editing your own issue"))
 
+    def test_comments_also_look_up_the_current_repository(self):
+        cases = {
+            "gh pr comment 3 -b x": ("pr", ["pr", "view", "3"]),
+            "gh pr comment -F - <<'EOF'\nbody\nEOF": ("pr", ["pr", "view"]),
+            "gh pr comment 3 --edit-last --create-if-none -b x": ("pr", ["pr", "view", "3"]),
+            "gh pr comment 3 -b x --delete-last=false --yes": ("pr", ["pr", "view", "3"]),
+            "gh pr comment 3 -R o/r -b x": ("pr", ["pr", "view", "3", "--repo", "o/r"]),
+            "gh pr close 3 -c bye": ("pr", ["pr", "view", "3"]),
+            "gh pr reopen 3 --comment=hi": ("pr", ["pr", "view", "3"]),
+            "gh issue comment 5 -b x": ("issue", ["issue", "view", "5"]),
+            "gh issue close 5 -c x -r completed": ("issue", ["issue", "view", "5"]),
+            "gh issue reopen 5 -c x": ("issue", ["issue", "view", "5"]),
+            # An empty comment still counts as one
+            "gh issue close 5 --comment=": ("issue", ["issue", "view", "5"]),
+        }
+        for command, (kind, view) in cases.items():
+            with self.subTest(command=command):
+                stub = self.stub()
+                self.assertEqual(self.check(command, kind),
+                                 (True, f"commenting on your own {github.NOUN[kind]} in the current repository"))
+                self.assertCountEqual(stub.calls, [view + ["--json", "author,url"], USER_LOOKUP, CURRENT_VIEW])
+
     def test_forms_that_are_never_exempted_query_nothing(self):
         pr_commands = [
-            "gh pr comment 3 -b x", "gh pr review 3 --approve", "gh pr lock 3", "gh pr unlock 3",
-            "gh pr close 3 -c bye", "gh pr close 3 --comment=bye", "gh pr reopen 3 -c hi",
+            "gh pr review 3 --approve", "gh pr lock 3", "gh pr unlock 3",
+            "gh pr comment 3 --delete-last", "gh pr comment 3 -e", "gh pr comment 3 --web", "gh pr comment 1 2 -b x",
             "gh pr close 3 -d", "gh pr close 3 --delete-branch", "gh pr close 3 --delete-branch=true",
             "gh pr edit 3 --no-such-flag", "gh pr edit 3 -tTitle", "gh pr close 3 -d=false", "gh pr edit 3 -tb x",
             "gh pr edit 3 -- -t", "gh pr edit 3 -R o/r --repo o/r", "gh pr ready 3 --undo=maybe",
@@ -121,8 +144,8 @@ class ParseTest(GithubTestCase):
             "gh pr edit 3 -t {x,--repo=o/other}", "gh pr edit 3 -t x*", "gh pr edit 3 -t x?", "gh pr edit [0-9]",
         ]
         issue_commands = [
-            "gh issue comment 5 -b x", "gh issue delete 5", "gh issue transfer 5 o/r2", "gh issue pin 5",
-            "gh issue lock 5", "gh issue close 5 -c x", "gh issue edit 5 6",
+            "gh issue comment -b x", "gh issue comment 5 --delete-last --yes", "gh issue delete 5",
+            "gh issue transfer 5 o/r2", "gh issue pin 5", "gh issue lock 5", "gh issue edit 5 6",
             "gh issue edit https://github.com/o/r/pull/5",
         ]
         for kind, commands in [("pr", pr_commands), ("issue", issue_commands)]:
@@ -139,6 +162,30 @@ class AuthorTest(GithubTestCase):
     def test_someone_elses_item(self):
         self.stub(author="someone")
         self.assertEqual(self.check("gh pr edit 3 -t x"), (False, "the PR was opened by someone, not by mach3"))
+
+    def test_comment_on_your_own_item_in_another_repository(self):
+        self.stub(url="https://github.com/o/other/issues/3")
+        self.assertEqual(self.check("gh issue comment 3 -b x", "issue"),
+                         (False, f"the issue is in https://github.com/o/other, not the current repository {CURRENT}"))
+        # Edits keep no repository condition
+        self.assertTrue(self.check("gh issue edit 3 -t x", "issue")[0])
+
+    def test_comment_repositories_compare_case_insensitively(self):
+        self.stub(url="https://github.com/O/R/pull/3")
+        self.assertTrue(self.check("gh pr comment 3 -b x")[0])
+
+    def test_comment_on_someone_elses_item(self):
+        self.stub(author="someone")
+        self.assertEqual(self.check("gh pr comment 3 -b x"), (False, "the PR was opened by someone, not by mach3"))
+
+    def test_comment_when_the_current_repository_is_not_on_github(self):
+        self.stub(current="https://ghe.example.com/o/r")
+        self.assertEqual(self.check("gh pr comment 3 -b x"), (False, "the current repository is not on github.com"))
+
+    def test_comment_when_the_current_repository_cannot_be_looked_up(self):
+        self.stub(current=None)
+        self.assertEqual(self.check("gh pr comment 3 -b x"),
+                         (False, "gh repo view failed: GraphQL: Could not resolve to a Repository"))
 
     def test_logins_compare_case_insensitively(self):
         self.stub(author="Mach3")
@@ -253,7 +300,6 @@ class CreateTest(GithubTestCase):
 
 
 class CreateWithRepoTest(GithubTestCase):
-    CURRENT_VIEW = ["repo", "view", "--json", "url"]
     COMMANDS = [("issue", "gh issue create -t x --repo {}"), ("pr", "gh pr create --fill -R {}")]
 
     def test_values_naming_the_current_repository(self):
@@ -266,7 +312,7 @@ class CreateWithRepoTest(GithubTestCase):
                     stub = self.stub()
                     self.assertEqual(self.check(template.format(value), kind),
                                      (True, f"creating {github.A_NOUN[kind]} in the current repository"))
-                    self.assertCountEqual(stub.calls, [self.CURRENT_VIEW, ["repo", "view", value, "--json", "url"]])
+                    self.assertCountEqual(stub.calls, [CURRENT_VIEW, ["repo", "view", value, "--json", "url"]])
 
     def test_canonical_urls_compare_case_insensitively(self):
         self.stub(current="https://github.com/Mach3/Repo", repos={"mach3/repo": "https://github.com/mach3/repo"})
@@ -353,6 +399,8 @@ class EvaluateTest(GithubTestCase):
         for command, rule in [("gh pr create --fill", pr_write), ("gh pr edit 1", pr_write),
                               ("gh pr close 1", pr_write), ("gh pr ready 1", pr_write),
                               ("gh issue create -t x", issue_write), ("gh issue edit 1", issue_write),
+                              ("gh pr comment 1 -b x", pr_write), ("gh pr close 1 -c x", pr_write),
+                              ("gh issue comment 1 -b x", issue_write), ("gh issue reopen 1 -c x", issue_write),
                               ("gh pr create -R o/r --fill", pr_write),
                               ("gh issue create --repo o/r -t x", issue_write)]:
             with self.subTest(command=command):
@@ -365,6 +413,7 @@ class EvaluateTest(GithubTestCase):
             "gh pr edit 3 -t x", "gh pr ready", "gh issue close 5", "gh issue create -t x -b y",
             "gh pr create --fill", "gh pr edit 3 --body-file - <<'EOF'\nbody with $HOME and `x`\nEOF",
             "gh pr edit 3 -t x > /dev/null 2>&1", "gh issue create --repo o/r -t x", "gh pr create --repo o/r --fill",
+            "gh pr comment 3 -b x", "gh issue comment 5 --body-file - <<'EOF'\nbody\nEOF", "gh issue close 5 -c x",
         ], config=ON)
 
     def test_another_repository_asks_with_the_reason(self):
