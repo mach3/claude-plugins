@@ -1,6 +1,7 @@
 """Tests for the trust_own_issues_and_prs exemption. gh is always stubbed; no test reaches the network."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -19,12 +20,20 @@ ON = Config(trust_own_issues_and_prs=True)
 ME = "mach3"
 
 
-class StubGh:
-    """Stands in for github.run_gh. Records every call; answers as if the item was opened by author."""
+CURRENT = "https://github.com/o/r"
 
-    def __init__(self, author=ME, login=ME, url=None, fail=None, returncode=0):
+
+class StubGh:
+    """Stands in for github.run_gh. Records every call; answers as if the item was opened by author.
+
+    `gh repo view` answers current without a repository argument, and repos[value] (default current) with one.
+    A value mapped to None fails as an unknown repository.
+    """
+
+    def __init__(self, author=ME, login=ME, url=None, fail=None, returncode=0, current=CURRENT, repos=None):
         self.calls = []
         self.author, self.login, self.url, self.fail, self.returncode = author, login, url, fail, returncode
+        self.current, self.repos = current, repos or {}
 
     def __call__(self, args, cwd, timeout):
         self.calls.append(list(args))
@@ -34,6 +43,11 @@ class StubGh:
             return self.returncode, "", "GraphQL: Could not resolve to a PullRequest\n"
         if args[0] == "api":
             return 0, self.login + "\n", ""
+        if args[:2] == ["repo", "view"]:
+            url = self.repos.get(args[2], self.current) if args[2] != "--json" else self.current
+            if url is None:
+                return 1, "", "GraphQL: Could not resolve to a Repository\n"
+            return 0, json.dumps({"url": url}), ""
         kind = "pull" if args[0] == "pr" else "issues"
         url = self.url or f"https://github.com/o/r/{kind}/3"
         return 0, json.dumps({"author": {"login": self.author}, "url": url}), ""
@@ -109,8 +123,7 @@ class ParseTest(GithubTestCase):
         issue_commands = [
             "gh issue comment 5 -b x", "gh issue delete 5", "gh issue transfer 5 o/r2", "gh issue pin 5",
             "gh issue lock 5", "gh issue close 5 -c x", "gh issue edit 5 6",
-            "gh issue edit https://github.com/o/r/pull/5", "gh issue create -R o/r -t x",
-            "gh issue create --repo=o/r -t x",
+            "gh issue edit https://github.com/o/r/pull/5",
         ]
         for kind, commands in [("pr", pr_commands), ("issue", issue_commands)]:
             for command in commands:
@@ -202,7 +215,7 @@ class CreateTest(GithubTestCase):
 
     def test_pr_create_that_may_push(self):
         self.stub()
-        for command in ["gh pr create -H other --fill", "gh pr create --head=other", "gh pr create -R o/r"]:
+        for command in ["gh pr create -H other --fill", "gh pr create --head=other"]:
             with self.subTest(command=command):
                 self.assertFalse(self.check(command)[0])
         self.checkout("main")  # no upstream
@@ -239,6 +252,96 @@ class CreateTest(GithubTestCase):
                          (False, "the current branch differs from its upstream, so gh pr create may push it"))
 
 
+class CreateWithRepoTest(GithubTestCase):
+    CURRENT_VIEW = ["repo", "view", "--json", "url"]
+    COMMANDS = [("issue", "gh issue create -t x --repo {}"), ("pr", "gh pr create --fill -R {}")]
+
+    def test_values_naming_the_current_repository(self):
+        values = ["o/r", "O/R", "github.com/o/r", "GitHub.com/o/r", "https://github.com/o/r",
+                  "https://github.com/o/r.git", "https://github.com/o/r/", "https://github.com/o/r.git/",
+                  "git@github.com:o/r.git", "git@github.com:o/r"]
+        for kind, template in self.COMMANDS:
+            for value in values:
+                with self.subTest(kind=kind, value=value):
+                    stub = self.stub()
+                    self.assertEqual(self.check(template.format(value), kind),
+                                     (True, f"creating {github.A_NOUN[kind]} in the current repository"))
+                    self.assertCountEqual(stub.calls, [self.CURRENT_VIEW, ["repo", "view", value, "--json", "url"]])
+
+    def test_canonical_urls_compare_case_insensitively(self):
+        self.stub(current="https://github.com/Mach3/Repo", repos={"mach3/repo": "https://github.com/mach3/repo"})
+        self.assertTrue(self.check("gh issue create -t x --repo mach3/repo", "issue")[0])
+
+    def test_another_repository(self):
+        self.stub(repos={"o/other": "https://github.com/o/other"})
+        self.assertEqual(self.check("gh issue create -t x --repo o/other", "issue"),
+                         (False, "--repo names https://github.com/o/other, not the current repository "
+                                 "https://github.com/o/r"))
+
+    def test_forms_rejected_without_a_lookup(self):
+        values = ["", "-x/y", "o/-r", "ghe.example.com/o/r", "https://ghe.example.com/o/r",
+                  "https://github.com@evil.example/o/r", "https://github.com.evil.example/o/r",
+                  "http://github.com/o/r", "https://github.com:443/o/r", "o/r/x", "www.github.com/o/r",
+                  "ssh://git@github.com/o/r",
+                  # The whole value must match: a pattern anchored with $ would also accept a trailing newline
+                  "o/r\n"]
+        for value in values:
+            with self.subTest(value=value):
+                stub = self.stub()
+                exempt, why = self.check(f"gh issue create -t x --repo={shlex.quote(value)}", "issue")
+                self.assertFalse(exempt)
+                self.assertTrue(why.startswith("--repo must name a github.com repository"), why)
+                self.assertEqual(stub.calls, [])
+
+    def test_lookup_failures(self):
+        cases = [
+            (dict(fail=OSError("no gh")), "cannot run gh"),
+            (dict(fail=subprocess.TimeoutExpired("gh", 4)), "gh answered too slowly, so the lookup was stopped"),
+            (dict(returncode=1), "gh repo view failed: GraphQL: Could not resolve to a PullRequest"),
+            (dict(current=None), "gh repo view failed: GraphQL: Could not resolve to a Repository"),
+            (dict(repos={"o/r": None}), "gh repo view failed: GraphQL: Could not resolve to a Repository"),
+            (dict(current="https://ghe.example.com/o/r"), "the current repository is not on github.com"),
+            (dict(repos={"o/r": "https://ghe.example.com/o/r"}),
+             "--repo names https://ghe.example.com/o/r, which is not on github.com"),
+        ]
+        for kwargs, why in cases:
+            with self.subTest(kwargs=kwargs):
+                self.stub(**kwargs)
+                self.assertEqual(self.check("gh issue create -t x --repo o/r", "issue"), (False, why))
+
+    def test_budget_runs_out(self):
+        self.stub()
+        with mock.patch.object(github, "GH_BUDGET", 0):
+            self.assertEqual(self.check("gh issue create -t x --repo o/r", "issue"),
+                             (False, "gh answered too slowly, so the lookup was stopped"))
+
+    def test_repo_given_twice(self):
+        stub = self.stub()
+        self.assertEqual(self.check("gh issue create -R o/r --repo o/r -t x", "issue"),
+                         (False, "--repo is given more than once"))
+        self.assertEqual(stub.calls, [])
+
+    def test_pr_create_that_may_push_is_not_looked_up(self):
+        stub = self.stub()
+        self.checkout("main")  # no upstream
+        self.assertEqual(self.check("gh pr create -R o/r --fill"),
+                         (False, "the current branch has no upstream, so gh pr create may push it"))
+        self.assertEqual(stub.calls, [])
+
+    def test_gh_repo_set(self):
+        why = "GH_REPO is set, so gh may create it in another repository"
+        with mock.patch.dict(os.environ, {"GH_REPO": "o/r"}):
+            for command, kind in [("gh issue create -t x", "issue"), ("gh pr create --fill", "pr"),
+                                  ("gh issue create -R o/r -t x", "issue")]:
+                with self.subTest(command=command):
+                    stub = self.stub()
+                    self.assertEqual(self.check(command, kind), (False, why))
+                    self.assertEqual(stub.calls, [])
+        with mock.patch.dict(os.environ, {"GH_REPO": ""}):
+            self.stub()
+            self.assertTrue(self.check("gh pr create --fill")[0])
+
+
 class EvaluateTest(GithubTestCase):
     def reason(self, command, config):
         result = evaluate(command, self.repo, config)
@@ -249,7 +352,9 @@ class EvaluateTest(GithubTestCase):
         pr_write, issue_write = github.RULE_KINDS["pr"], github.RULE_KINDS["issue"]
         for command, rule in [("gh pr create --fill", pr_write), ("gh pr edit 1", pr_write),
                               ("gh pr close 1", pr_write), ("gh pr ready 1", pr_write),
-                              ("gh issue create -t x", issue_write), ("gh issue edit 1", issue_write)]:
+                              ("gh issue create -t x", issue_write), ("gh issue edit 1", issue_write),
+                              ("gh pr create -R o/r --fill", pr_write),
+                              ("gh issue create --repo o/r -t x", issue_write)]:
             with self.subTest(command=command):
                 self.assertEqual(self.reason(command, Config()), f"{rule.reason} ({rule.id})")
         self.assertEqual(stub.calls, [])
@@ -259,8 +364,15 @@ class EvaluateTest(GithubTestCase):
         self.assertDecisions("allow", [
             "gh pr edit 3 -t x", "gh pr ready", "gh issue close 5", "gh issue create -t x -b y",
             "gh pr create --fill", "gh pr edit 3 --body-file - <<'EOF'\nbody with $HOME and `x`\nEOF",
-            "gh pr edit 3 -t x > /dev/null 2>&1",
+            "gh pr edit 3 -t x > /dev/null 2>&1", "gh issue create --repo o/r -t x", "gh pr create --repo o/r --fill",
         ], config=ON)
+
+    def test_another_repository_asks_with_the_reason(self):
+        self.stub(repos={"o/other": "https://github.com/o/other"})
+        self.assertEqual(decide("gh issue create --repo o/other -t x", self.repo, ON), "ask")
+        self.assertTrue(self.reason("gh issue create --repo o/other -t x", ON).endswith(
+            "[trust_own_issues_and_prs: --repo names https://github.com/o/other, not the current repository "
+            "https://github.com/o/r]"))
 
     def test_others_items_ask_with_the_reason(self):
         self.stub(author="someone")
