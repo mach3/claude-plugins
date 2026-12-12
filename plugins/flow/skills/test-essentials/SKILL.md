@@ -10,6 +10,10 @@ Leave the change with the few tests that guard what matters, and without the tes
 nothing. Judge by reading, in one pass. Accept missing edge-case coverage as the price of speed;
 `/flow:test-optimize` exists for the thorough, measured version.
 
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
 ## Boundaries
 
 - Edit only test files and test fixtures. Never change the code under test. When the analysis

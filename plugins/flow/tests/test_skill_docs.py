@@ -1,0 +1,82 @@
+import glob
+import os
+import re
+import sys
+import unittest
+
+from helpers import PLUGIN_ROOT, read, script
+
+sys.path.insert(0, os.path.dirname(script("scripts", "issue_body.py")))
+
+from issue_body import HEADINGS  # noqa: E402
+
+SKILLS = os.path.join(PLUGIN_ROOT, "skills")
+DOCS = sorted(glob.glob(os.path.join(SKILLS, "*", "*.md")))
+PATH_REF = re.compile(r"\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)\}/([^\s`'\")\]:]+)")
+SCRIPT_CALL = re.compile(r"python3 (\$\{(?:CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)\}/\S+\.py)")
+FLOW_NAME = re.compile(r"/flow:([a-z0-9-]+)")
+TABLE_ROW = re.compile(r"^\| `([a-z_]+)` \| ([^|]+?) \| ([^|]+?) \|$", re.M)
+
+
+def frontmatter(text):
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    return m.group(1) if m else ""
+
+
+class SkillDocsTest(unittest.TestCase):
+    def test_referenced_paths_exist(self):
+        for doc in DOCS:
+            skill_dir = os.path.dirname(doc)
+            for var, rel in PATH_REF.findall(read(doc)):
+                if "<" in rel or "…" in rel:
+                    continue
+                base = PLUGIN_ROOT if var == "CLAUDE_PLUGIN_ROOT" else skill_dir
+                with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), path=rel):
+                    self.assertTrue(os.path.exists(os.path.join(base, rel.rstrip(".,:;"))))
+
+    def test_scripts_a_skill_runs_are_in_its_allowed_tools(self):
+        for doc in glob.glob(os.path.join(SKILLS, "*", "SKILL.md")):
+            text = read(doc)
+            allowed = frontmatter(text)
+            for path in set(SCRIPT_CALL.findall(text)):
+                with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), script=path):
+                    self.assertIn("Bash(python3 %s:*)" % path, allowed)
+
+    def test_script_calls_are_plain_commands(self):
+        for doc in glob.glob(os.path.join(SKILLS, "*", "SKILL.md")):
+            text = read(doc)
+            calls = [re.sub(r"<[^<>]*>", "", line[m.start():].split("`")[0])
+                     for line in text.split("\n") for m in [SCRIPT_CALL.search(line)] if m]
+            if not calls:
+                continue
+            with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT)):
+                self.assertIn("as a Bash call of its own", text)
+                for line in calls:
+                    self.assertNotRegex(line, r"[;&|<>]|\$\(")
+
+    def test_no_personal_paths_or_skills(self):
+        for doc in DOCS:
+            text = read(doc)
+            for banned in ("~/.claude/skills/", "/gh-cli"):
+                with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), banned=banned):
+                    self.assertNotIn(banned, text)
+
+    def test_flow_names_exist(self):
+        skills = set(os.listdir(SKILLS))
+        for doc in DOCS:
+            for name in set(FLOW_NAME.findall(read(doc))):
+                with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), name=name):
+                    self.assertIn(name, skills)
+
+    def test_heading_tables_match_the_registry(self):
+        written = {key: (en[0], ja[0]) for key, _level, ja, en in HEADINGS}
+        for skill in ("issue", "plan"):
+            rows = TABLE_ROW.findall(read(os.path.join(SKILLS, skill, "SKILL.md")))
+            self.assertTrue(rows, skill)
+            for key, en, ja in rows:
+                with self.subTest(skill=skill, key=key):
+                    self.assertEqual((en, ja), written[key])
+
+
+if __name__ == "__main__":
+    unittest.main()

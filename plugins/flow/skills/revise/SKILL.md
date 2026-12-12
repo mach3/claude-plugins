@@ -1,0 +1,122 @@
+---
+name: revise
+description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py:*)
+---
+
+# Revise
+
+Turn review feedback on an open pull request into verified, triaged fixes. The core of this skill is judging each comment against the code before acting on it. Replies to reviewers belong to the user; this skill prepares the facts they need to write them.
+
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
+## Boundaries
+
+- Never reply to, react to, resolve, or submit a review on any thread or comment. Leave all reviewer communication to the user.
+- Never commit, stage, push, rebase, or otherwise modify the branch history. Leave the fixes uncommitted in the working tree.
+- Never edit a pull request or issue body without showing the exact final text and receiving explicit approval of it. Do not change titles, labels, reviewers, assignees, milestones, or projects.
+- Do not treat a review comment as correct because a reviewer or bot wrote it. Every accepted fix must be backed by repository evidence.
+- Keep fixes within the triage the user approved. Report useful but out-of-scope work instead of absorbing it.
+
+## 1. Resolve the pull request and baseline
+
+Determine the repository with a read-only command such as `gh repo view --json nameWithOwner`. Never guess between plausible repositories. Identify the open pull request for the current branch with `gh pr view --json number,url,state,headRefName,baseRefName,body`; if none is open, stop and report.
+
+Stop with a clear report when the local branch and the reviewed code differ: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py` and read its `relation` to the branch on origin. If it is `behind` or `diverged`, ask the user to synchronize. If it is `ahead`, report the unpushed commits and ask whether to proceed, since reviewers have not seen them. If it is `absent` or `unknown`, report it (with `error` when set) and stop.
+
+Read applicable `CLAUDE.md` files. Inspect status, staged changes, unstaged changes, and untracked files, and record which paths and hunks predate this task. All pre-existing changes are user-owned; preserve them and stop for clarification if safe ownership cannot be determined.
+
+If `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py` prints a `linked_issue` (the branch is `<type>/<number>-…`), read that issue's body through a file in the session's scratchpad:
+
+```bash
+curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
+  -o <issue.json> https://api.github.com/repos/<owner>/<repo>/issues/<issue-number>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-body.md>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
+```
+
+Its Completion criteria, Out of scope, and managed `<!-- implementation-plan:start -->` block (under English or Japanese headings: 完了条件, 対象外) define the intended scope for triage. When `completion_criteria` is null, find the criteria by reading the body.
+
+## 2. Collect the feedback
+
+Fetch review threads with GraphQL, because only GraphQL exposes whether a thread is resolved:
+
+```bash
+gh api graphql --paginate -f owner=<owner> -f repo=<repo> -F number=<number> \
+  -F query=@${CLAUDE_PLUGIN_ROOT}/queries/review_threads.graphql
+```
+
+Also fetch review summaries and conversation comments with `gh pr view <number> --json reviews,comments`.
+
+Skip resolved threads. Keep outdated threads but mark them, since the code they refer to has moved. Keep threads whose last comment is by the pull request author as well: an author reply does not mean the matter is settled.
+
+## 3. Verify and triage
+
+Check every remaining comment against the code at `HEAD`, the issue, and the plan. Apply the same standard to human and bot reviewers. Classify each comment:
+
+- **Fix** — the comment identifies a real defect or a warranted change within the pull request's scope. State the planned change.
+- **Decline** — the comment rests on a false premise or conflicts with a recorded decision. State the evidence.
+- **Out of scope** — the point is valid but belongs outside this pull request. Suggest it as a separate issue.
+- **Answer only** — the comment is a question that needs no code change. Summarize the answer the facts support.
+
+Read each thread in full, including the author's replies, and let them inform the classification. A promise such as "will fix" still needs the fix. A claim such as "fixed in abc123" must be checked against the code; if the code does not bear it out, classify the thread as a fix. A reasoned refusal counts as a decline only if the evidence supports it. A reply that asks the reviewer a question leaves the thread **awaiting reviewer**: it needs no action now, but list it.
+
+When a comment requires a product or architecture decision that the issue and plan do not settle, do not classify it yourself. Put it to the user as a focused question.
+
+Present the triage as a table with the comment link, location, reviewer, gist, classification, and reason or planned change. Wait for explicit approval before editing any file. Any requested change to the triage invalidates prior approval: revise it, show the whole table again, and ask again.
+
+## 4. Implement the accepted fixes
+
+Implement in the parent agent so concurrent workers cannot race on the shared working tree. For each fix, re-read the current target and the relevant existing pattern, make the smallest complete change that addresses the comment, and run the narrowest check that can expose mistakes. Never weaken tests merely to obtain a pass.
+
+After all fixes, run the relevant formatter in path-scoped mode where possible, static checks, and focused tests. If a command is unavailable, unsafe, or too expensive, record the reason and residual risk.
+
+If the fixes materially changed control flow, contracts, persistence, concurrency, security, or test coverage, invoke `/code-review` at level `high` (pass `high` as the skill argument) once on the task-owned changes. Invoking this skill authorizes the parent agent to apply verified, in-scope findings from that pass after it returns. Verify each finding before editing, rerun affected checks, and do not start a second pass.
+
+## 5. Update the pull request and issue bodies
+
+Decide whether the fixes make any statement in the pull request body or the linked issue inaccurate, such as the summary, design decisions, breaking changes, verification, the plan's recorded decisions or steps, the completion criteria, or the scope exclusions. If nothing is affected, say so and skip this step.
+
+Otherwise, fetch the latest bodies byte-for-byte into the session's scratchpad. Do not use `gh` with a redirect or pipe: in sandboxed projects that runs inside the sandbox and fails TLS verification. Use `curl` and the script instead; stop and report when either fails:
+
+```bash
+curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
+  -o <pr.json> https://api.github.com/repos/<owner>/<repo>/pulls/<number>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <pr.json> <pr-body.md>
+curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
+  -o <issue.json> https://api.github.com/repos/<owner>/<repo>/issues/<issue-number>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-body.md>
+```
+
+Draft the revisions:
+
+- Pull request body: change only the statements the fixes affected, keeping the existing structure.
+- Issue implementation-plan block: revise the marker-free plan and merge it with the script `/flow:plan` uses, never by hand:
+
+  ```bash
+  python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py \
+    --body-file <issue-body.md> --plan-file <revised-plan.md> --output <updated-issue-body.md>
+  ```
+
+- Issue text outside the block: edit only the affected sections and preserve every other byte.
+
+For each body, show what changed and the complete final text, and ask for explicit approval. If the fixes are not yet pushed, say so, since the updated text will describe code reviewers cannot see yet. Any requested edit invalidates prior approval.
+
+After approval, fetch each body again the same way and compare it with `cmp`. If it changed since drafting, redo the draft on the new body and ask again. Otherwise update with `gh pr edit <number> --body-file <path>` and `gh issue edit <issue-number> --body-file <path>`, then fetch each body again and confirm with `cmp` that it matches the approved text.
+
+## 6. Report
+
+Report concisely:
+
+- a per-comment result table: comment link, classification, what changed and in which files, or the reason for declining;
+- threads awaiting a reviewer's response;
+- validation commands and results, including skipped checks and residual risk;
+- `/code-review` findings fixed or not applied, with reasons, if that pass ran;
+- pull request and issue body updates applied, or why none were needed;
+- any accepted fix left incomplete or blocked;
+- confirmation that the changes remain uncommitted and that no reply or resolve was posted;
+- the next step: after the user commits and pushes, run `/flow:gate` to judge whether the pull request can be merged.
+
+Do not claim completion when an accepted fix or a verified in-scope defect remains unresolved.

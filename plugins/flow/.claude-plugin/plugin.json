@@ -1,11 +1,11 @@
 {
   "name": "flow",
-  "description": "Skills for the everyday development flow: commit (split by concern), principles and redteam (review against engineering principles or adversarially), and test-essentials, test-optimize and comment-optimize (tune tests and comments)",
+  "description": "Skills for the everyday development flow: issue, plan, build, polish, pr, revise and gate (carry an issue through to a mergeable pull request), commit (split by concern), principles and redteam (review against engineering principles or adversarially), and test-essentials, test-optimize and comment-optimize (tune tests and comments)",
   "author": {
     "name": "mach3"
   },
   "homepage": "https://github.com/mach3/claude-plugins",
   "repository": "https://github.com/mach3/claude-plugins",
   "license": "MIT",
-  "keywords": ["git", "commit", "workflow", "review", "testing", "comments"]
+  "keywords": ["git", "commit", "workflow", "review", "testing", "comments", "github", "issue", "pull-request"]
 }

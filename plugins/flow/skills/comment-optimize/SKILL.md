@@ -11,6 +11,10 @@ Agents write far more comments than that, so this skill keeps a closed list of c
 removes the rest: a claim that should be executable becomes a test or code, and everything else is
 deleted.
 
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
 ## Boundaries
 
 - Never change behavior. Code edits are limited to renaming locals and private members, extracting

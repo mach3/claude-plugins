@@ -13,6 +13,9 @@ Prints one JSON object:
                   for a version or a date, and for a ticket whose key (PROJ in
                   PROJ-123) starts none of the last HISTORY commit subjects
   issue           GitHub issue number to append as " (#N)", or null
+  linked_issue    the issue the branch is for, only when it is named
+                  <type>/<number> followed by "-", "_" or the end, and that number
+                  is `issue` (not part of a ticket, version or date); else null
 """
 import json
 import re
@@ -26,6 +29,8 @@ DATE = re.compile(r"\d{4}[-/]?\d{2}[-/]?\d{2}")
 # Prefix candidates in priority order: the first kind that matches wins.
 PREFIX_KINDS = (("ticket", TICKET), ("version", VERSION), ("date", DATE))
 TOKEN = re.compile(r"[^/_-]+")
+# Strict enough to write "Closes #N": chore/upgrade-node-20 must not link #20.
+LINKED = re.compile(r"^[^/]+/(\d+)(?:[-_]|$)")
 # How many recent commit subjects show whether a ticket key is in use.
 HISTORY = 50
 
@@ -57,6 +62,7 @@ def parse(branch, subjects=()):
         issue = int(text)
         break
 
+    linked = LINKED.match(branch)
     return {
         "branch": branch,
         "prefix": prefix,
@@ -66,6 +72,7 @@ def parse(branch, subjects=()):
         "confirm_prefix": kind in ("version", "date")
         or (kind == "ticket" and not key_in_use(prefix, subjects)),
         "issue": issue,
+        "linked_issue": issue if linked and int(linked.group(1)) == issue else None,
     }
 
 
