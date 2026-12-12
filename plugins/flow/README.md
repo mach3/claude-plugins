@@ -82,6 +82,8 @@ The mechanical steps run as scripts, so they give the same answer every time:
 
 Only the agent that runs the skill calls them; subagents get plain commands.
 
+The issue-to-pull-request skills were checked end to end.
+
 ## License
 
 MIT. `skills/principles` adapts pstack by Lauren Tan, under its own MIT license in `skills/principles/LICENSE`.
