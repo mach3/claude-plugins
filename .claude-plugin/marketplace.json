@@ -16,7 +16,7 @@
     {
       "name": "flow",
       "source": "./plugins/flow",
-      "description": "Skills for the everyday development flow: commit split by concern, review against engineering principles or adversarially, and tune tests and comments",
+      "description": "Skills for the everyday development flow: commit (split by concern), principles and redteam (review against engineering principles or adversarially), and test-essentials, test-optimize and comment-optimize (tune tests and comments)",
       "category": "development"
     }
   ]

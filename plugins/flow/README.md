@@ -75,7 +75,7 @@ The mechanical steps run as scripts, so they give the same answer every time:
 
 | Script | Used by | Does |
 |---|---|---|
-| `scripts/scope.py` | principles, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch, so the skill asks instead of guessing |
+| `scripts/scope.py` | principles, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
 | `skills/comment-optimize/scripts/snapshot.py` | comment-optimize | Keeps the original of each edited file and writes the run's changes as a reversible patch |
 | `skills/test-optimize/scripts/copy_tree.py` | test-optimize | Makes a fresh disposable copy per run, syncs edited tests into it, and checks that a mutation was restored |
 | `skills/test-optimize/scripts/ledger.py` | test-optimize | Records the mutation ledger and derives the kill matrix: zero-kill, subsumed and sole-killer tests, and which removals would leave a mutation undetected |
