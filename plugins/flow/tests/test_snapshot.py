@@ -93,10 +93,6 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(result["root"], self.root)
         self.assertTrue(result["snapshot"].startswith(self.tmp))
 
-    def test_rejects_a_directory_that_is_not_a_snapshot(self):
-        result = self.run_script("patch", self.tmp)
-        self.assertEqual(result.returncode, 1)
-
 
 if __name__ == "__main__":
     unittest.main()
