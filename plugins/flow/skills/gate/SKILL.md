@@ -96,7 +96,7 @@ These checks are mechanical. Apply them exactly.
   do not block. A check in the second list that is not in the first (same `name` and `workflow`) is
   a note when its bucket is `fail` or `cancel`, and is not reported otherwise. `gh pr checks` keeps only
   the newest run of each check, so a re-run that passed replaces the run that failed; never judge
-  checks from `statusCheckRollup`, which keeps both.
+  checks from `statusCheckRollup`.
 - **Reviews** — only when `reviewDecision` is set. An empty or null decision (`gh pr view` prints
   `""`) means the repository does not require reviews (common for solo projects): skip this check
   and say so in the report.
