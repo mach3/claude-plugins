@@ -28,7 +28,7 @@ guess between plausible repositories. Take the pull request from the argument (n
 from the current branch. Fetch:
 
 ```bash
-gh pr view <number> --json number,url,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,reviewDecision,reviews,commits,body
+gh pr view <number> --json number,url,state,isDraft,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,reviewDecision,reviews,commits,body,closingIssuesReferences
 ```
 
 Stop when the pull request is not open.
@@ -36,19 +36,38 @@ Stop when the pull request is not open.
 If `mergeable` or `mergeStateStatus` is `UNKNOWN`, GitHub is still computing it: query once more.
 If it stays `UNKNOWN`, record it as unverified.
 
-Find the linked issue from the branch name (`linked_issue` from
+Read the branch's issue first: `linked_issue` from
 `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py <headRefName>`, set only for
-`<type>/<number>-…`) and from `Closes #N` / `Refs #N` in the body. When they disagree, record it as a
-note and use the one in the body. Read the issue body through a file in the session's scratchpad:
+`<type>/<number>-…`. Then find the linked issues:
+
+- **Closing issues** are the items of `closingIssuesReferences`: GitHub closes them on merge,
+  whatever keyword the body uses (`Closes`, `Fixes`, `Resolves`, …) or when they are linked in the
+  sidebar. Each one is closing even when the body calls it `Refs #N`. Read each from its own
+  repository (`repository.owner.login`, `repository.name`).
+- **Referenced issues** are the `#N` in the body after `Refs` or after a closing keyword (`close`,
+  `fix` or `resolve` in any form, such as `Closes` or `Fixed`) that are not closing issues: GitHub
+  does not close an issue it does not list, for example when the base is not the default branch,
+  but its criteria still matter. Read them from the pull request's repository; `owner/repo#N` is
+  not read.
+
+Read each issue's body through files in the session's scratchpad, named by owner, repository and
+number, since two repositories can have the same issue number. When `extract` exits 3, the number
+is a pull request, not an issue: drop it and record a note. When `curl` or `extract` fails
+otherwise (for example no access to another repository, or a number that does not exist), drop
+the issue and record a closing issue as unverified, a referenced one as a note:
 
 ```bash
-curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
-  -o <issue.json> https://api.github.com/repos/<owner>/<repo>/issues/<issue-number>
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-body.md>
+curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
+  -o <issue.json> https://api.github.com/repos/<issue-owner>/<issue-repo>/issues/<issue-number>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract --issue <issue.json> <issue-body.md>
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
 ```
 
-Use its Completion criteria, Out of scope, and the managed `<!-- implementation-plan:start -->`
+When no closing or referenced issue is left after that and `linked_issue` is set, read it the same
+way, as a referenced issue: it is the linked issue. When `linked_issue` is set and is not among the
+linked issues, record it as a note.
+
+From each linked issue, use its Completion criteria, Out of scope, and the managed `<!-- implementation-plan:start -->`
 block with its Decisions (under English or Japanese headings: 完了条件, 対象外, 確定した判断). When
 `completion_criteria` is null, find the criteria by reading the body, and say so. When there is no linked issue,
 layer 2 checks only the body against the diff.
@@ -66,12 +85,21 @@ These checks are mechanical. Apply them exactly.
 - **Conflicts** — `mergeStateStatus: DIRTY` (or `mergeable: CONFLICTING`) is a blocker.
 - **Behind base** — `mergeStateStatus: BEHIND` is a blocker: the base requires the branch to be up
   to date.
-- **Checks** — run `gh pr checks <number> --required --json name,state,bucket`. A required check in
-  bucket `fail` or `cancel` is a blocker; `pending` is a blocker until it finishes. When the
-  repository reports no required checks, run the command without `--required` and treat failures
-  as notes.
-- **Reviews** — only when `reviewDecision` is not null. A null decision means the repository does
-  not require reviews (common for solo projects): skip this check and say so in the report.
+- **Checks** — run `gh pr checks <number> --required --json name,state,bucket,workflow` and
+  `gh pr checks <number> --json name,state,bucket,workflow`, as two separate Bash calls with no
+  operator after them. Judge from the JSON they print, not from the exit status, which is non-zero
+  for failing and pending checks too. A call that prints no JSON and says `no required checks
+  reported` means no check is required; one that says `no checks reported` (either call) means the
+  pull request has no checks, and there is nothing to report. Any other output without JSON (an
+  authentication, network or API error) leaves the checks unverified. A required check in bucket
+  `fail` or `cancel` is a blocker; `pending` is a blocker until it finishes; `pass` and `skipping`
+  do not block. A check in the second list that is not in the first (same `name` and `workflow`) is
+  a note when its bucket is `fail` or `cancel`, and is not reported otherwise. `gh pr checks` keeps only
+  the newest run of each check, so a re-run that passed replaces the run that failed; never judge
+  checks from `statusCheckRollup`, which keeps both.
+- **Reviews** — only when `reviewDecision` is set. An empty or null decision (`gh pr view` prints
+  `""`) means the repository does not require reviews (common for solo projects): skip this check
+  and say so in the report.
   Otherwise, `CHANGES_REQUESTED` or `REVIEW_REQUIRED` is a blocker. With `APPROVED`, compare the
   commit of the latest approving review (`reviews[].commit.oid`) with `headRefOid`; a difference
   means commits were pushed after approval, which is a blocker until re-reviewed.
@@ -90,11 +118,15 @@ session that wrote the code does not grade itself:
 
 - `subagent_type`: `general-purpose` (not `fork`)
 - input: repository root, pull request number and URL, base branch, `headRefOid`, the full pull
-  request body, and the full issue body. Paste both bodies into the prompt itself; do not pass a
+  request body, and the full body of every linked issue, each labelled `owner/repo#N` and closing
+  or not. Paste the bodies into the prompt itself; do not pass a
   file path for them. The subagent may not be allowed to read files in your scratchpad, and then
   this session ends up checking its own work
 - instructions: do not edit files or touch GitHub; read the code at `headRefOid` (`git diff
-  origin/<base>...<headRefOid>`, `git show <headRefOid>:<path>`); return facts with evidence, not a verdict
+  origin/<base>...<headRefOid>`, `git show <headRefOid>:<path>`); return facts with evidence, not a verdict;
+  with several linked issues, a change is outside the plan only when no linked issue's plan or
+  Changes covers it, and one issue's Out of scope does not override another linked issue's plan
+  that covers the change
 
 When `headRefOid` is not available locally, do not fetch; ask the user to fetch, or record layer 2
 as unverified.
@@ -103,7 +135,7 @@ Require this response shape:
 
 ```markdown
 ## Completion criteria
-- [criterion] met | not met | not verifiable statically — evidence (file:line, test name, or why)
+- [owner/repo#N criterion] met | not met | not verifiable statically — evidence (file:line, test name, or why)
 
 ## Recorded decisions
 - [decision] followed | violated — evidence
@@ -115,8 +147,9 @@ Require this response shape:
 - [statement] accurate | inaccurate — evidence
 ```
 
-The body check covers `Closes #N` versus `Refs #N`, `Breaking Changes`, `Verification`, and
-`Review Points`.
+The body check covers the closing keywords and `Refs #N` against `closingIssuesReferences` (a
+closing issue the body calls `Refs #N`, or a `Closes #N` that GitHub does not list, is inaccurate),
+`Breaking Changes`, `Verification`, and `Review Points`.
 
 Verify every `not met`, `violated`, out-of-scope, and `inaccurate` item yourself against the cited
 evidence before using it. Drop items whose evidence does not hold.
@@ -134,18 +167,22 @@ Assign the verdict with these criteria. Do not reinterpret them per run.
 **BLOCKED** when any of these holds:
 
 - a layer 1 blocker;
-- a completion criterion is `not met` and the body says `Closes #N` (merging would close an
-  unfinished issue);
+- a completion criterion of a closing issue is `not met` (merging would close an unfinished
+  issue);
 - a recorded decision is `violated`;
 - an out-of-scope change is not mentioned in the body;
 - a layer 3 check fails;
-- an item needed for the verdict is unverified (`UNKNOWN` merge state, layer 2 not run).
+- an item needed for the verdict is unverified (`UNKNOWN` merge state, checks, a closing issue
+  that could not be read, layer 2 not run).
 
 **READY WITH NOTES** when nothing blocks but any of these holds:
 
 - failing non-required checks, or unresolved threads in a repository that does not require reviews;
-- a completion criterion `not met` with `Refs #N`, or `not verifiable statically`;
-- an inaccurate body statement other than `Closes`/`Refs`;
+- a completion criterion `not met` for an issue that is not closing, or any criterion
+  `not verifiable statically`;
+- an inaccurate body statement, including the closing keywords and `Refs #N`;
+- a linked-issue note from step 1: a branch name that names an issue other than the linked
+  issues, a number that is a pull request, or a referenced issue that could not be read;
 - out-of-scope changes the body mentions;
 - items the body's `Review Points` leaves for the reviewer, such as unresolved self-review findings
   or candidate test removals;
