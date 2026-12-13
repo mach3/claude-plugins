@@ -158,6 +158,23 @@ class CliTest(unittest.TestCase):
                     self.assertEqual(r.returncode, 1)
                     self.assertFalse(os.path.exists(out))
 
+    def test_extract_issue_only_refuses_a_pull_request(self):
+        with tempfile.TemporaryDirectory() as d:
+            resp, out = os.path.join(d, "r.json"), os.path.join(d, "b.md")
+            write(resp, json.dumps({"number": 22, "body": "Closes #7", "pull_request": {"url": "u"}}))
+            r = run(ISSUE_BODY, "extract", "--issue", resp, out)
+            self.assertEqual(r.returncode, 3, r.stderr)
+            self.assertFalse(os.path.exists(out))
+            self.assertEqual(run(ISSUE_BODY, "extract", resp, out).returncode, 0)
+
+    def test_extract_issue_only_writes_an_issue(self):
+        with tempfile.TemporaryDirectory() as d:
+            resp, out = os.path.join(d, "r.json"), os.path.join(d, "b.md")
+            write(resp, json.dumps({"number": 19, "body": "## Summary\n"}))
+            self.assertIsNone(run_json(self, ISSUE_BODY, "extract", "--issue", resp, out))
+            with open(out, "rb") as f:
+                self.assertEqual(f.read(), b"## Summary\n")
+
     def test_read(self):
         result = run_json(self, ISSUE_BODY, "read", os.path.join(FIXTURES, "issue_6.md"))
         self.assertEqual(result["heading_set"], "en")

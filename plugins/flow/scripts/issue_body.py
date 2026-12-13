@@ -2,10 +2,12 @@
 """Read GitHub issue bodies written with Japanese or English headings.
 
 usage:
-  issue_body.py extract RESPONSE.json OUT.md
+  issue_body.py extract [--issue] RESPONSE.json OUT.md
       Write the "body" of a REST API response (an issue or a pull request) to
       OUT.md byte for byte; a null body becomes an empty file. Exits 1 when the
-      response has no "body", such as an API error.
+      response has no "body", such as an API error. With --issue, exits 3
+      without writing when the response is a pull request: the issues endpoint
+      also serves pull requests, marked by a "pull_request" key.
   issue_body.py read BODY.md
       Print the body's structure as JSON:
         heading_set          "ja" or "en" when at least two "## " headings
@@ -66,6 +68,10 @@ KANA = re.compile(r"[぀-ヿ]")
 
 
 class InputError(Exception):
+    pass
+
+
+class NotAnIssue(Exception):
     pass
 
 
@@ -159,9 +165,11 @@ def api_message(data):
     return "unexpected JSON"
 
 
-def extract(response, out):
+def extract(response, out, issue_only=False):
     if not isinstance(response, dict) or "body" not in response:
         raise InputError("the response has no body: %s" % api_message(response))
+    if issue_only and "pull_request" in response:
+        raise NotAnIssue("#%s is a pull request, not an issue" % response.get("number"))
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(response["body"] or "")
 
@@ -180,15 +188,21 @@ def main(argv):
         if args[:1] == ["extract"] and len(args) == 3:
             extract(load_json(args[1]), args[2])
             return 0
+        if args[:2] == ["extract", "--issue"] and len(args) == 4:
+            extract(load_json(args[2]), args[3], issue_only=True)
+            return 0
         if args[:1] == ["read"] and len(args) == 2:
             with open(args[1], encoding="utf-8", newline="") as f:
                 result = read(f.read())
         elif args[:1] == ["heading-set"] and len(args) == 2:
             result = heading_set(load_json(args[1]))
         else:
-            sys.stderr.write("usage: issue_body.py extract RESPONSE.json OUT.md | "
+            sys.stderr.write("usage: issue_body.py extract [--issue] RESPONSE.json OUT.md | "
                              "read BODY.md | heading-set ISSUES.json\n")
             return 2
+    except NotAnIssue as e:
+        sys.stderr.write("issue_body.py: %s\n" % e)
+        return 3
     except (InputError, OSError) as e:
         sys.stderr.write("issue_body.py: %s\n" % e)
         return 1
