@@ -54,7 +54,8 @@ Read each issue's body through files in the session's scratchpad, named by owner
 number, since two repositories can have the same issue number. When `extract` exits 3, the number
 is a pull request, not an issue: drop it and record a note. When `curl` or `extract` fails
 otherwise (for example no access to another repository, or a number that does not exist), drop
-the issue and record a closing issue as unverified, a referenced one as a note:
+the issue and record it as unverified, whether it is closing or referenced, since a referenced
+issue's decisions and Out of scope can block too:
 
 ```bash
 curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
@@ -63,9 +64,10 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract --issue <issue.json>
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
 ```
 
-When no closing or referenced issue is left after that and `linked_issue` is set, read it the same
-way, as a referenced issue: it is the linked issue. When `linked_issue` is set and is not among the
-linked issues, record it as a note.
+When `closingIssuesReferences` and the body name no issue at all and `linked_issue` is set, read it
+the same way, as a referenced issue: it is the linked issue. When they name issues that were all
+dropped, there is no linked issue; do not read `linked_issue` in their place. When `linked_issue` is
+set and is not among the issues `closingIssuesReferences` and the body name, record it as a note.
 
 From each linked issue, use its Completion criteria, Out of scope, and the managed `<!-- implementation-plan:start -->`
 block with its Decisions (under English or Japanese headings: 完了条件, 対象外, 確定した判断). When
@@ -118,8 +120,9 @@ session that wrote the code does not grade itself:
 
 - `subagent_type`: `general-purpose` (not `fork`)
 - input: repository root, pull request number and URL, base branch, `headRefOid`, the full pull
-  request body, and the full body of every linked issue, each labelled `owner/repo#N` and closing
-  or not. Paste the bodies into the prompt itself; do not pass a
+  request body, the items of `closingIssuesReferences` as a list of `owner/repo#N` (it includes
+  closing issues that could not be read), and the full body of every linked issue, each labelled
+  `owner/repo#N` and closing or not. Paste the bodies into the prompt itself; do not pass a
   file path for them. The subagent may not be allowed to read files in your scratchpad, and then
   this session ends up checking its own work
 - instructions: do not edit files or touch GitHub; read the code at `headRefOid` (`git diff
@@ -172,8 +175,8 @@ Assign the verdict with these criteria. Do not reinterpret them per run.
 - a recorded decision is `violated`;
 - an out-of-scope change is not mentioned in the body;
 - a layer 3 check fails;
-- an item needed for the verdict is unverified (`UNKNOWN` merge state, checks, a closing issue
-  that could not be read, layer 2 not run).
+- an item needed for the verdict is unverified (`UNKNOWN` merge state, checks, a closing or
+  referenced issue that could not be read, layer 2 not run).
 
 **READY WITH NOTES** when nothing blocks but any of these holds:
 
@@ -181,8 +184,8 @@ Assign the verdict with these criteria. Do not reinterpret them per run.
 - a completion criterion `not met` for an issue that is not closing, or any criterion
   `not verifiable statically`;
 - an inaccurate body statement, including the closing keywords and `Refs #N`;
-- a linked-issue note from step 1: a branch name that names an issue other than the linked
-  issues, a number that is a pull request, or a referenced issue that could not be read;
+- a linked-issue note from step 1: a branch name that names an issue other than the ones
+  `closingIssuesReferences` and the body name, or a number that is a pull request;
 - out-of-scope changes the body mentions;
 - items the body's `Review Points` leaves for the reviewer, such as unresolved self-review findings
   or candidate test removals;
