@@ -133,3 +133,4 @@ A skill's `allowed-tools` lets its scripts run without asking, but only until th
 ## License
 
 MIT. `skills/principles` adapts pstack by Lauren Tan, under its own MIT license in `skills/principles/LICENSE`.
+gate-check placeholder
