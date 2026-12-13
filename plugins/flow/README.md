@@ -1,6 +1,6 @@
 # flow
 
-Skills for the everyday development flow: committing, reviewing, and tuning tests and comments.
+Skills for the everyday development flow: carrying an issue through to a mergeable pull request, committing, reviewing, and tuning tests and comments.
 
 ## Install
 
@@ -9,9 +9,47 @@ claude plugin marketplace add mach3/claude-plugins
 claude plugin install flow@mach3
 ```
 
-Requires `git` and Python 3.9 or later (standard library only). Some skills also use `diff` and `patch` (`/flow:comment-optimize`), `lsof` (the E2E guard in the test skills), and `gh` (pull-request targets).
+Requires `git` and Python 3.9 or later (standard library only). Some skills also use `gh` and `curl` (the issue and pull-request skills, and pull-request targets), `diff` and `patch` (`/flow:comment-optimize`), and `lsof` (the E2E guard in the test skills).
 
 ## Skills
+
+### From issue to pull request
+
+Seven skills carry a piece of work from an issue to a pull request that is ready to merge. Each one stops for your approval before anything leaves your machine: filing an issue, editing an issue body, or opening a pull request.
+
+```
+/flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:revise → /flow:gate
+```
+
+They read issues written with either English headings (Summary, Changes, Completion criteria, …) or Japanese ones (概要, 対応内容, 完了条件, …), and the implementation plan inside the `<!-- implementation-plan:start -->` and `<!-- implementation-plan:end -->` markers.
+
+#### `/flow:issue`
+
+Drafts a GitHub issue from your request and the conversation, shows the whole draft, and files it after you approve it. The headings follow the repository's recent issues (Japanese or English); in a repository without issues, they follow the language of the conversation.
+
+#### `/flow:plan`
+
+Investigates an issue and the code, asks you about the decisions it cannot make alone, red-teams the approach, and has a lower-tier model check that the plan can be implemented without guessing. After you approve the plan, it writes it into the issue body, together with any fixes to statements in the issue that the plan's decisions overturned. Work that belongs elsewhere is split off into a new issue through `/flow:issue`.
+
+#### `/flow:build`
+
+Implements the plan from an issue (or a document or the conversation) on a new task branch, checks it, runs `/flow:polish`, and leaves the result uncommitted for you to review.
+
+#### `/flow:polish`
+
+The quality pass after implementing: a static scan (fallow, where the project uses it), `/simplify`, `/flow:comment-optimize`, `/flow:test-essentials`, `/flow:principles review`, and `/code-review`. It verifies each finding before fixing it, and leaves the result uncommitted.
+
+#### `/flow:pr`
+
+Drafts a pull request from the branch's commits, its diff, the linked issue and the conversation, including why the changes were made. It checks the issue's completion criteria against what was verified, and opens the pull request after you approve the exact draft. It never pushes.
+
+#### `/flow:revise`
+
+Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, and proposes updates to the pull request and issue bodies when the fixes change what they say. It never replies to or resolves a thread.
+
+#### `/flow:gate`
+
+Judges, read-only, whether a pull request can be merged: GitHub's state (draft, conflicts, checks, reviews when the repository requires them, unresolved threads), and the pushed code against the linked issue's completion criteria, decisions and scope, checked by a subagent that did not write the code. It reports READY, READY WITH NOTES or BLOCKED, with the next step for each blocker.
 
 ### `/flow:commit`
 
@@ -34,7 +72,7 @@ Arguments are hints: `/flow:commit fix login bug` builds a message on `fix login
 
 It never uses `git add -A`, `git add .` or `git add -p`, never unstages what you staged without asking, and never pushes. Before committing it warns about secrets, build output, editor files, large binaries and logs.
 
-Two scripts do the mechanical parts, so they give the same answer every time: `scripts/branch_ids.py` reads the prefix and issue number from the branch name, and `scripts/check_files.py` flags files to warn about. Staging and committing stay as plain `git` commands the agent runs one at a time, so permission rules and hooks that inspect Bash commands still see them.
+Two scripts do the mechanical parts, so they give the same answer every time: `scripts/branch_ids.py` reads the prefix and issue number from the branch name, and `skills/commit/scripts/check_files.py` flags files to warn about. Staging and committing stay as plain `git` commands the agent runs one at a time, so permission rules and hooks that inspect Bash commands still see them.
 
 #### For other skills
 
@@ -51,7 +89,7 @@ This commits the index as it is, without a plan or another approval. The safety 
 Twenty-four engineering principles that steer judgment while designing, implementing, debugging, testing and migrating. Adapted from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan, under the MIT license in `skills/principles/LICENSE`.
 
 - **apply** (default): read the principle whose condition matches before deciding, and name the principles that changed a choice.
-- **review** (`/flow:principles review [target]`): check a change against the principles and report findings by severity, without editing. The default target is the uncommitted diff.
+- **review** (`/flow:principles review [--base <rev>] [target]`): check a change against the principles and report findings by severity, without editing. The default target is the uncommitted diff; `--base` reviews everything since that commit.
 
 ### `/flow:redteam`
 
@@ -75,12 +113,22 @@ The mechanical steps run as scripts, so they give the same answer every time:
 
 | Script | Used by | Does |
 |---|---|---|
-| `scripts/scope.py` | principles, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
+| `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
+| `scripts/branch_ids.py` | commit, pr, revise, gate | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
+| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate | Writes an issue or pull-request body from an API response byte for byte, reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
+| `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
+| `scripts/branch_sync.py` | pr, revise, gate | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty |
 | `skills/comment-optimize/scripts/snapshot.py` | comment-optimize | Keeps the original of each edited file and writes the run's changes as a reversible patch |
 | `skills/test-optimize/scripts/copy_tree.py` | test-optimize | Makes a fresh disposable copy per run, syncs edited tests into it, and checks that a mutation was restored |
 | `skills/test-optimize/scripts/ledger.py` | test-optimize | Records the mutation ledger and derives the kill matrix: zero-kill, subsumed and sole-killer tests, and which removals would leave a mutation undetected |
 
 Only the agent that runs the skill calls them; subagents get plain commands.
+
+GitHub data reaches the scripts as files fetched with `curl`. The scripts never call `gh` or GitHub's API, because in a sandboxed project `gh` run with a pipe or a redirect, or from inside a script, fails TLS verification. The review-thread query that `/flow:revise` and `/flow:gate` share is in `queries/review_threads.graphql`.
+
+## Hook
+
+A skill's `allowed-tools` lets its scripts run without asking, but only until the turn ends: after you reply to an approval, or after a background task finishes, every script call would ask again. The plugin's PreToolUse hook (`hooks/allow_scripts.py`) allows a Bash command when the whole command is `python3` running one of this plugin's own scripts (`scripts/*.py` or `skills/*/scripts/*.py`) with plain arguments. Anything else, including any shell syntax such as `;`, `|`, `>` or `$`, is left to your permission rules and other hooks.
 
 ## License
 

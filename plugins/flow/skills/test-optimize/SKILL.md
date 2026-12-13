@@ -17,6 +17,10 @@ loop can still reopen a gap, so it re-checks the gap loop's mutations after ever
 
 Mutation-testing tools (mutator, StrykerJS) are not used. Mutations are made by hand by a subagent.
 
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
 ## Modes
 
 The first argument selects which loops run. Without one, run both.

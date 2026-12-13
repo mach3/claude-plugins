@@ -1,12 +1,16 @@
 ---
 name: commit
 description: Commit the working tree's changes, split by concern. Reads staged, unstaged and untracked changes, groups them into self-contained commits (or one commit when they share a single concern), presents the plan with a Conventional Commits message for each, and after approval stages and commits each group in order. Adds a ticket, version or date prefix and an issue number such as (#42) taken from the branch name. Use when the user says "/flow:commit", "commit this", "split this into commits" or "commit at the right granularity". Arguments are hints for the messages or grouping. Other skills that have already staged exactly what to commit and had the message approved call it with `--pre-approved <message>`.
-allowed-tools: Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py:*)
 ---
 
 # Commit
 
 Turn the working tree into commits. This skill decides what goes into each commit, writes the messages and runs `git commit`. Nothing is staged or committed until the user approves the plan.
+
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
 
 ## Modes
 
@@ -89,7 +93,9 @@ Do not stage or commit anything before approval. Approving the plan approves eve
 
 ### 6. Stage and commit each group
 
-For each group, in the approved order:
+For each group, in the approved order, one Bash call at a time. Never run `git add` and `git commit`
+in parallel or in one command: when the `git add` is refused or fails, the commit would still run on
+whatever the index holds.
 
 1. `git add -- <the group's files>`, naming each file. Write a name that contains `*`, `?`, `[` or `\`, or starts with `:`, as `":(literal)<file>"`, so it is not read as a pattern. For the group kept from step 2 option 1, add only the files the plan added to it: the files the user staged are committed as they staged them, and re-adding them would stage the hunks they left out
 2. [Commit the index](#commit-the-index) with the approved message
@@ -108,7 +114,7 @@ Show the result with `git log --oneline -<N>`, and list any changes left in the 
 Run the script once per invocation and use its output as is. Do not read the branch name yourself.
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/branch_ids.py
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py
 ```
 
 It prints JSON:

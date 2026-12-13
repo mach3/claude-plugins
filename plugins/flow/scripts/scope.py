@@ -135,13 +135,18 @@ def warnings_for(root, head, default):
     return warnings
 
 
+def default_branch(root):
+    """The branch origin/HEAD points to, or None."""
+    origin_head = git_ok(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+    return origin_head[len("refs/remotes/origin/"):] if origin_head else None
+
+
 def scope(cwd, given=None):
     root = git_ok(cwd, "rev-parse", "--show-toplevel")
     if root is None:
         raise ScopeError("not inside a git repository")
     head = git_ok(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-    origin_head = git_ok(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-    default = origin_head[len("refs/remotes/origin/"):] if origin_head else None
+    default = default_branch(root)
 
     base, source = resolve_base(root, given, head, default)
     changes = parse_name_status(git(root, "diff", "-z", "--name-status", "-M", base))

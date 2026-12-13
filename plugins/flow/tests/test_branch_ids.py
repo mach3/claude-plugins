@@ -5,8 +5,9 @@ import sys
 import tempfile
 import unittest
 
-SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                       "..", "skills", "commit", "scripts")
+from helpers import script  # noqa: E402
+
+SCRIPTS = os.path.dirname(script("scripts", "branch_ids.py"))
 sys.path.insert(0, SCRIPTS)
 
 from branch_ids import parse  # noqa: E402
@@ -37,6 +38,23 @@ class ParseTest(unittest.TestCase):
                 r = parse(branch, subjects)
                 self.assertEqual((r["prefix"], r["prefix_kind"], r["confirm_prefix"], r["issue"]),
                                  expected)
+
+    def test_linked_issue(self):
+        cases = {
+            "fix/42-login-redirect": 42,
+            "fix/42_login": 42,
+            "feat/7": 7,
+            "chore/upgrade-node-20": None,
+            "chore/2025-12-13-cleanup": None,
+            "release/20251213": None,
+            "feat/add-2fa-step-3": None,
+            "feat/PROJ-1-42-thing": None,
+            "feature/42x-thing": None,
+            "42-thing": None,
+        }
+        for branch, expected in cases.items():
+            with self.subTest(branch=branch):
+                self.assertEqual(parse(branch)["linked_issue"], expected)
 
     def test_reads_the_current_branch_and_history(self):
         with tempfile.TemporaryDirectory() as repo:

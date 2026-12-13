@@ -8,6 +8,10 @@ allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py:*)
 
 Judgment criteria, not a workflow. Each principle lives in `${CLAUDE_SKILL_DIR}/references/<name>.md`. Adapted from [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan (MIT, see `${CLAUDE_SKILL_DIR}/LICENSE`); local adaptations are marked in the files.
 
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
 ## Rules
 
 - **Read the reference in full before you apply a principle.** The index below only says when a principle applies. The rule itself is in the reference file.
@@ -19,7 +23,7 @@ Judgment criteria, not a workflow. Each principle lives in `${CLAUDE_SKILL_DIR}/
 
 **apply** (default): Use the principles while doing the task. They change what you build, not what you report on. Edits happen as part of the task itself.
 
-**review** (`review [target]`): Read-only. Target defaults to the uncommitted diff: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py --base HEAD` and review the `files` (changed lines are in `hunks`) and `untracked` it lists. A path narrows it to that path, a commit range to `git diff <range>`, and a PR number to `gh pr diff <number>`.
+**review** (`review [--base <rev>] [target]`): Read-only. Target defaults to the uncommitted diff: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py --base HEAD` and review the `files` (changed lines are in `hunks`) and `untracked` it lists. With `--base <rev>`, run `scope.py --base <rev>` instead, so the target is everything from that commit to the working tree; a calling skill passes it together with any changes to leave out, and those are not reviewed. A path narrows it to that path, a commit range to `git diff <range>`, and a PR number to `gh pr diff <number>`.
 
 1. Pick the principles whose "when" matches the change, and read their references.
 2. For each violation, report: `file:line`, principle, what the code does, what the principle asks instead, and severity (`must` = breaks a principle in a way that causes bugs or debt now; `should` = worth changing; `consider` = judgment call).
