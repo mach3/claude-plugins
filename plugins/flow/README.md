@@ -115,7 +115,7 @@ The mechanical steps run as scripts, so they give the same answer every time:
 |---|---|---|
 | `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
 | `scripts/branch_ids.py` | commit, pr, revise, gate | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
-| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate | Writes an issue or pull-request body from an API response byte for byte, reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
+| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
 | `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
 | `scripts/branch_sync.py` | pr, revise, gate | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty |
 | `skills/comment-optimize/scripts/snapshot.py` | comment-optimize | Keeps the original of each edited file and writes the run's changes as a reversible patch |
