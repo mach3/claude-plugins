@@ -57,7 +57,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <original-body.md>
 
 Do not read a body through `gh` with a pipe or redirect: in sandboxed projects that runs inside the sandbox and fails TLS verification. Stop and report when `curl` or `extract` fails. Step 7 compares against `<original-body.md>` to detect edits made by others during planning.
 
-`read` prints the sections, the completion criteria, the existing plan block, and the body's `language`. When `completion_criteria` is null, find the criteria by reading the body. When `warnings` contains `markers`, the body's plan markers are malformed: report it and stop, because Step 7 cannot merge into such a body.
+`read` prints the sections, the completion criteria, the existing plan block, and the body's `language`. When `completion_criteria` is null, find the criteria by reading the body, and say so. When `warnings` contains `markers`, the body's plan markers are malformed: report it and stop, because Step 7 cannot merge into such a body.
 
 If the issue already contains a plan block, tell the user that the existing managed plan will be replaced. Do not treat the existing plan as authoritative without checking it against the current issue and code.
 
@@ -267,10 +267,7 @@ Compare it with `<original-body.md>` (`cmp`). If they differ, someone edited the
 If they match, use the approved `<revised-body.md>` as the base (or `<latest-body.md>` when no revision was needed). Save the approved marker-free plan to a file as well, then run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py \
-  --body-file <revised-body.md> \
-  --plan-file <approved-plan.md> \
-  --output <updated-body.md>
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py --body-file <revised-body.md> --plan-file <approved-plan.md> --output <updated-body.md>
 ```
 
 Before editing, run `diff -u <latest-body.md> <updated-body.md>` and confirm it contains only the approved revisions and the plan block. Update with `gh issue edit <number> --repo <owner>/<repo> --body-file <updated-body.md>`. Never embed multiline Markdown directly in a shell argument and never assemble the final body by hand. Do not alter the issue title, labels, milestone, assignees, or projects unless separately requested and approved.

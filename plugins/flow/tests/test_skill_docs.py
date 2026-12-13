@@ -52,10 +52,12 @@ class SkillDocsTest(unittest.TestCase):
             with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT)):
                 self.assertIn("as a Bash call of its own", text)
                 for line in calls:
-                    self.assertNotRegex(line, r"[;&|<>]|\$\(")
+                    self.assertNotRegex(line, r"[;&|<>\\]|\$\(")
 
     def test_no_personal_paths_or_skills(self):
-        for doc in DOCS:
+        for doc in sorted(glob.glob(os.path.join(PLUGIN_ROOT, "*", "**", "*.*"), recursive=True)):
+            if os.sep + "tests" + os.sep in doc or "__pycache__" in doc:
+                continue
             text = read(doc)
             for banned in ("~/.claude/skills/", "/gh-cli"):
                 with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), banned=banned):

@@ -37,7 +37,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
 ```
 
-Its Completion criteria, Out of scope, and managed `<!-- implementation-plan:start -->` block (under English or Japanese headings: 完了条件, 対象外) define the intended scope for triage. When `completion_criteria` is null, find the criteria by reading the body.
+Its Completion criteria, Out of scope, and managed `<!-- implementation-plan:start -->` block (under English or Japanese headings: 完了条件, 対象外) define the intended scope for triage. When `completion_criteria` is null, find the criteria by reading the body, and say so.
 
 ## 2. Collect the feedback
 
@@ -96,8 +96,7 @@ Draft the revisions:
 - Issue implementation-plan block: revise the marker-free plan and merge it with the script `/flow:plan` uses, never by hand:
 
   ```bash
-  python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py \
-    --body-file <issue-body.md> --plan-file <revised-plan.md> --output <updated-issue-body.md>
+  python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py --body-file <issue-body.md> --plan-file <revised-plan.md> --output <updated-issue-body.md>
   ```
 
 - Issue text outside the block: edit only the affected sections and preserve every other byte.
