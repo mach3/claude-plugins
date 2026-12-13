@@ -46,7 +46,7 @@ Collect, read-only:
   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
   ```
 
-  `read` lists the `completion_criteria` and the plan's sections under either heading language. When `completion_criteria` is null, find the criteria by reading the body;
+  `read` lists the `completion_criteria` and the plan's sections under either heading language. When `completion_criteria` is null, find the criteria by reading the body, and say so;
 - the conversation in this session, when the work was done here — decisions taken and why, alternatives rejected, constraints the user imposed, deliberate scope exclusions, and pitfalls discovered;
 - the `/flow:polish` report in this session, when there is one (directly or from `/flow:build`) — review findings not applied with their reason, off-list tests flagged and critical gaps left over the caps from `/flow:test-essentials`, and checks skipped with their residual risk.
 

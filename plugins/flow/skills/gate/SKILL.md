@@ -50,7 +50,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
 
 Use its Completion criteria, Out of scope, and the managed `<!-- implementation-plan:start -->`
 block with its Decisions (under English or Japanese headings: 完了条件, 対象外, 確定した判断). When
-`completion_criteria` is null, find the criteria by reading the body. When there is no linked issue,
+`completion_criteria` is null, find the criteria by reading the body, and say so. When there is no linked issue,
 layer 2 checks only the body against the diff.
 
 Local state: when the current branch is the pull request's head branch, run
