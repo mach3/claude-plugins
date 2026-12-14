@@ -18,7 +18,7 @@ Requires `git` and Python 3.9 or later (standard library only). Some skills also
 Seven skills carry a piece of work from an issue to a pull request that is ready to merge. Each one stops for your approval before anything leaves your machine: filing an issue, editing an issue body, or opening a pull request.
 
 ```
-/flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:revise → /flow:gate
+/flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:revise (runs /flow:polish) → /flow:gate
 ```
 
 `/flow:next` tells you where the work stands and which of them to run next.
@@ -69,7 +69,7 @@ Drafts a pull request from the branch's commits, its diff, the linked issue and 
 
 #### `/flow:revise`
 
-Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, and proposes updates to the pull request and issue bodies when the fixes change what they say. It never replies to or resolves a thread.
+Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say. It never replies to or resolves a thread.
 
 #### `/flow:gate`
 
@@ -77,7 +77,7 @@ Judges, read-only, whether a pull request can be merged: GitHub's state (draft, 
 
 ### `/flow:commit`
 
-Commits the working tree, split by concern.
+Commits the working tree, split by concern. On a task branch, it first asks for `/flow:polish` when code changed after the last `/flow:polish` run has not been through it.
 
 1. Reads staged, unstaged and untracked changes
 2. Groups them into self-contained commits: an implementation with its tests, a manifest with its lockfile, both halves of a rename. When everything shares one concern, the plan has one commit
