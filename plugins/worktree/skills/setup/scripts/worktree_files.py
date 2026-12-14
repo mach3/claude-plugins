@@ -28,8 +28,8 @@ usage:
   copy prints {copied, unchanged, backups: [{path, backup}], errors: [{path, error}]}
   and exits 0 even with errors. It refuses the whole call, writing nothing and
   exiting 1, when a path is not a current candidate exactly as scan prints it, is
-  blocked, is differs without --overwrite (or not differs with it), or the source
-  no longer matches --expect.
+  blocked, is differs without --overwrite (or new with it), or the source no
+  longer matches --expect. --overwrite on a same path reports it unchanged.
 
 The source is the repository's main worktree, or --source: another worktree of
 the same repository. Exits 1 with a message outside a git repository, in the

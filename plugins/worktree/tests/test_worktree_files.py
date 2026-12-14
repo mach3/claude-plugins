@@ -209,6 +209,16 @@ class CopyTest(WorktreeFilesTest):
         self.assertEqual(read(out["backups"][0]["backup"]), "A=old\n")
         self.assertEqual(git(self.wt, "status", "--porcelain"), "")
 
+    def test_overwrite_on_a_same_file_reports_it_unchanged(self):
+        write(os.path.join(self.wt, ".env"), "A=new\n")
+        out = run_json(self, SCRIPT, "copy", "--overwrite", ".env", "--expect", "0" * 64, cwd=self.wt)
+        self.assertEqual((out["unchanged"], out["copied"], out["backups"]), ([".env"], [], []))
+
+    def test_overwrite_refuses_a_new_file(self):
+        os.remove(os.path.join(self.wt, ".env"))
+        self.assertEqual(self.copy("--overwrite", ".env", "--expect", "0" * 64).returncode, 1)
+        self.assertFalse(os.path.exists(os.path.join(self.wt, ".env")))
+
     def test_failed_backup_leaves_the_worktree_file_alone(self):
         sha = self.candidates(self.scan())[".env"]["sha256"]
         write(os.path.join(git(self.wt, "rev-parse", "--absolute-git-dir"), "worktree-setup"), "")
