@@ -21,7 +21,31 @@ Seven skills carry a piece of work from an issue to a pull request that is ready
 /flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:revise → /flow:gate
 ```
 
+`/flow:next` tells you where the work stands and which of them to run next.
+
 They read issues written with either English headings (Summary, Changes, Completion criteria, …) or Japanese ones (概要, 対応内容, 完了条件, …), and the implementation plan inside the `<!-- implementation-plan:start -->` and `<!-- implementation-plan:end -->` markers.
+
+#### `/flow:next`
+
+Reads, without changing anything, where the work stands: the branch, the linked issue and its plan, uncommitted changes, unpushed commits, and the branch's pull request. It reports the stage and the next step, with the reason in one line: a `/flow:` command, or a step you do by hand, such as pushing. Pass an issue number (`/flow:next 23`) when the branch name does not name the issue. For an open pull request it names `/flow:gate`, which judges checks, reviews and threads and gives the next step for each blocker. It never runs the next skill.
+
+#### Order checks
+
+`/flow:build`, `/flow:pr` and `/flow:revise` check, when they start, that the steps before them are done, and stop naming the missing step and the command for it:
+
+| Skill | Stops when | Can be skipped |
+|---|---|---|
+| `/flow:build` | the issue has no implementation plan | yes |
+| `/flow:build` | the plan markers are malformed | no |
+| `/flow:pr` | on the default branch or a detached HEAD | no |
+| `/flow:pr` | the linked issue has no plan, or malformed plan markers | yes for no plan, no for malformed markers |
+| `/flow:pr` | uncommitted changes that belong to this work | yes |
+| `/flow:pr` | the branch does not equal its copy on origin | no |
+| `/flow:revise` | on the default branch or a detached HEAD | no |
+| `/flow:revise` | unpushed commits | yes |
+| `/flow:revise` | the branch is not on origin, or is behind or diverged from it | no |
+
+To skip a step that can be skipped, say so explicitly, in the arguments, earlier in the conversation, or in reply to the stop; the skill then names the skipped step in its report. A step the skill cannot work without stops it even then. When they finish, the same three skills end their report with the stage and the next step, so you do not need `/flow:next` after each of them.
 
 #### `/flow:issue`
 
@@ -114,10 +138,11 @@ The mechanical steps run as scripts, so they give the same answer every time:
 | Script | Used by | Does |
 |---|---|---|
 | `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
-| `scripts/branch_ids.py` | commit, pr, revise, gate | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
-| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
+| `scripts/branch_ids.py` | commit, pr, revise, gate, `stage.py` | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
+| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate, `stage.py` | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
 | `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
-| `scripts/branch_sync.py` | pr, revise, gate | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty |
+| `scripts/branch_sync.py` | gate, `stage.py` | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty |
+| `scripts/stage.py` | next, build, pr, revise | Finds the stage of the work and the next step for `/flow:next`, and the steps a skill still lacks (`--for build`, `pr` or `revise`), from local git state and the issue and pull requests fetched with `curl`. It lists the GitHub responses it needs, with their URLs, in one `need` list |
 | `skills/comment-optimize/scripts/snapshot.py` | comment-optimize | Keeps the original of each edited file and writes the run's changes as a reversible patch |
 | `skills/test-optimize/scripts/copy_tree.py` | test-optimize | Makes a fresh disposable copy per run, syncs edited tests into it, and checks that a mutation was restored |
 | `skills/test-optimize/scripts/ledger.py` | test-optimize | Records the mutation ledger and derives the kill matrix: zero-kill, subsumed and sole-killer tests, and which removals would leave a mutation undetected |
