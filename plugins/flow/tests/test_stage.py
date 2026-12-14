@@ -145,6 +145,14 @@ class StageTest(unittest.TestCase):
         r = self.stage("--pulls-file", self.pulls())
         self.assert_stage(r, "out_of_sync", {"kind": "manual", "action": "sync"})
         self.assertEqual(r["facts"]["relation"], "unknown")
+        git(self.repo, "fetch", "-q")
+        r = self.stage("--pulls-file", self.pulls())
+        self.assert_stage(r, "out_of_sync", {"kind": "manual", "action": "sync"})
+        self.assertEqual(r["facts"]["relation"], "behind")
+        self.commit(self.repo, "d")
+        r = self.stage("--pulls-file", self.pulls())
+        self.assert_stage(r, "out_of_sync", {"kind": "manual", "action": "sync"})
+        self.assertEqual(r["facts"]["relation"], "diverged")
 
     def test_remote_unreachable(self):
         self.branch()
@@ -212,16 +220,28 @@ class StageTest(unittest.TestCase):
         self.assertEqual([n["flag"] for n in r["need"]], ["--issue-file"])
         self.assertIsNone(r["missing"])
 
-    def test_pr_on_the_default_branch(self):
-        r = self.stage("--for", "pr")
-        self.assertEqual(r["missing"], [{"step": "task_branch", "skippable": False,
-                                         "next": {"kind": "manual", "action": "switch_branch"}}])
-
     def test_pr_on_the_default_branch_stops_at_the_task_branch(self):
         write(os.path.join(self.repo, "wip"), "x")
         r = self.stage("--for", "pr", "--issue", "5")
         self.assertEqual(r["need"], [])
         self.assertEqual([m["step"] for m in r["missing"]], ["task_branch"])
+
+    def test_task_branch_stops_pr_and_revise_on_the_default_branch_or_a_detached_head(self):
+        stop = [{"step": "task_branch", "skippable": False,
+                 "next": {"kind": "manual", "action": "switch_branch"}}]
+        for skill in ("pr", "revise"):
+            self.assertEqual(self.stage("--for", skill)["missing"], stop)
+        git(self.repo, "checkout", "-q", "--detach")
+        for skill in ("pr", "revise"):
+            self.assertEqual(self.stage("--for", skill)["missing"], stop)
+
+    def test_pr_malformed_markers_are_not_skippable(self):
+        self.branch()
+        self.commit(self.repo, "b")
+        self.push()
+        r = self.stage("--for", "pr", "--issue-file", self.issue(body=MALFORMED))
+        self.assertEqual(r["missing"], [{"step": "plan", "skippable": False,
+                                         "next": {"kind": "manual", "action": "fix_issue_markers"}}])
 
     def test_pr_reports_every_missing_step_in_order(self):
         self.branch()
@@ -262,6 +282,27 @@ class StageTest(unittest.TestCase):
         git(self.repo, "fetch", "-q")
         self.assertEqual([(m["step"], m["skippable"]) for m in self.stage("--for", "revise")["missing"]],
                          [("sync", False)])
+
+    def test_revise_diverged_and_unreachable_are_not_skippable(self):
+        self.branch()
+        self.commit(self.repo, "b")
+        self.push()
+        git(self.other, "fetch", "-q")
+        git(self.other, "checkout", "-q", "feat/5-x")
+        self.commit(self.other, "c")
+        git(self.other, "push", "-q", "origin", "feat/5-x")
+        r = self.stage("--for", "revise")
+        self.assertEqual(r["facts"]["relation"], "unknown")
+        self.assertEqual([(m["step"], m["skippable"]) for m in r["missing"]], [("sync", False)])
+        git(self.repo, "fetch", "-q")
+        self.commit(self.repo, "d")
+        r = self.stage("--for", "revise")
+        self.assertEqual(r["facts"]["relation"], "diverged")
+        self.assertEqual([(m["step"], m["skippable"]) for m in r["missing"]], [("sync", False)])
+        git(self.repo, "remote", "set-url", "origin", os.path.join(self.tmp.name, "missing.git"))
+        r = self.stage("--for", "revise")
+        self.assertEqual(r["missing"], [{"step": "remote", "skippable": False,
+                                         "next": {"kind": "manual", "action": "check_remote"}}])
 
     def test_pull_request_as_the_issue_exits_3(self):
         r = run(STAGE, "--repo", REPO, "--for", "build", "--issue", "5", "--issue-file",
