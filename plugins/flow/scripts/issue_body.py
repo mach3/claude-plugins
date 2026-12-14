@@ -165,13 +165,19 @@ def api_message(data):
     return "unexpected JSON"
 
 
-def extract(response, out, issue_only=False):
+def extract_body(response, issue_only=False):
+    """The body of an issue or pull-request response, "" when it is null."""
     if not isinstance(response, dict) or "body" not in response:
         raise InputError("the response has no body: %s" % api_message(response))
     if issue_only and "pull_request" in response:
         raise NotAnIssue("#%s is a pull request, not an issue" % response.get("number"))
+    return response["body"] or ""
+
+
+def extract(response, out, issue_only=False):
+    body = extract_body(response, issue_only)
     with open(out, "w", encoding="utf-8", newline="") as f:
-        f.write(response["body"] or "")
+        f.write(body)
 
 
 def load_json(path):
