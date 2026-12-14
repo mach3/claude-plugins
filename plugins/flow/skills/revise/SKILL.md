@@ -37,7 +37,7 @@ Each entry of `missing` is a step to do first. Tell the user the step: a `manual
 - An entry with `skippable` false stops the skill, even when the user said to proceed.
 - A `push` entry with `skippable` true means unpushed commits that reviewers have not seen. Stop and say so, unless the user has explicitly said to proceed, in the arguments, earlier in the conversation, or in reply to this stop. Then continue, and name the skipped step in the report.
 
-Read applicable `CLAUDE.md` files. Inspect status, staged changes, unstaged changes, and untracked files, and record which paths and hunks predate this task. All pre-existing changes are user-owned; preserve them and stop for clarification if safe ownership cannot be determined.
+Read applicable `CLAUDE.md` files. Record the starting `HEAD`. Inspect status, staged changes, unstaged changes, and untracked files, and record which paths and hunks predate this task. All pre-existing changes are user-owned; preserve them and stop for clarification if safe ownership cannot be determined.
 
 If `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py` prints a `linked_issue` (the branch is `<type>/<number>-…`), read that issue's body through a file in the session's scratchpad:
 
@@ -84,7 +84,7 @@ Implement in the parent agent so concurrent workers cannot race on the shared wo
 
 After all fixes, run the relevant formatter in path-scoped mode where possible, static checks, and focused tests. If a command is unavailable, unsafe, or too expensive, record the reason and residual risk.
 
-If the fixes materially changed control flow, contracts, persistence, concurrency, security, or test coverage, invoke `/code-review` at level `high` (pass `high` as the skill argument) once on the task-owned changes. Invoking this skill authorizes the parent agent to apply verified, in-scope findings from that pass after it returns. Verify each finding before editing, rerun affected checks, and do not start a second pass.
+Then invoke `/flow:polish` and follow it completely. Pass the starting `HEAD` from step 1 as the base, the review comments and the approved triage as the intent, and the pre-existing changes as excluded. This skill's invocation already covers the fixes `/flow:polish` applies.
 
 ## 5. Update the pull request and issue bodies
 
@@ -123,7 +123,7 @@ Report concisely:
 - a per-comment result table: comment link, classification, what changed and in which files, or the reason for declining;
 - threads awaiting a reviewer's response;
 - validation commands and results, including skipped checks and residual risk;
-- `/code-review` findings fixed or not applied, with reasons, if that pass ran;
+- the `/flow:polish` report, and every item it did not apply with its reason;
 - pull request and issue body updates applied, or why none were needed;
 - any accepted fix left incomplete or blocked;
 - confirmation that the changes remain uncommitted and that no reply or resolve was posted;
