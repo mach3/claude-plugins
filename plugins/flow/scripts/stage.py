@@ -31,10 +31,10 @@ Prints one JSON object:
            name), plan (true, false, "malformed" or null), dirty,
            ahead_of_default, relation, error, pr ({number, url, state} of the
            open pull request, else the newest one); null when not read
-Exits 1 with a message outside a git repository, on an input file that is not
-JSON or is an API error, when origin/<default> has not been fetched, or when a
-rule needs HEAD and there is no commit yet; 3 when --issue-file holds a
-pull request; 2 on usage errors.
+Exits 1 with a message outside a git repository, on an input file that cannot
+be read, is not JSON or is an API error, when origin/<default> has not been
+fetched, or when a rule needs HEAD and there is no commit yet; 3 when
+--issue-file holds a pull request; 2 on usage errors.
 """
 import argparse
 import json
@@ -99,10 +99,7 @@ class Local:
 
     @cached_property
     def ahead(self):
-        # Read HEAD first: without a commit rev-list fails too, and the error below
-        # would wrongly blame a missing origin/<default>.
-        self.head
-        count = git("rev-list", "--count", "refs/remotes/origin/%s..HEAD" % self.default)
+        count = git("rev-list", "--count", "refs/remotes/origin/%s..%s" % (self.default, self.head))
         if count is None:
             raise InputError("origin/%s is not in the local repository; fetch it first"
                              % self.default)
@@ -161,6 +158,7 @@ class Evaluation:
         self.facts = dict.fromkeys(("branch", "default_branch", "issue", "branch_number", "plan",
                                     "dirty", "ahead_of_default", "relation", "error", "pr"))
         self.facts["issue"] = args.issue
+        self.facts["default_branch"] = args.default_branch
         self.need = []
         self.pulls = None
 
@@ -200,9 +198,7 @@ class Evaluation:
         return relation_problem(state)
 
     def on_default(self):
-        default = self.local.default
-        self.facts["default_branch"] = default
-        return self.local.branch == default
+        return self.local.branch == self.local.default
 
     def dirty(self):
         self.facts["dirty"] = self.local.dirty

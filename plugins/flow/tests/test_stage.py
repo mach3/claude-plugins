@@ -280,8 +280,9 @@ class StageTest(unittest.TestCase):
         git(self.repo, "remote", "set-head", "origin", "--delete")
         self.branch()
         self.commit(self.repo, "b")
-        self.assert_stage(self.stage("--pulls-file", self.pulls()), "unpushed",
-                          {"kind": "manual", "action": "push"})
+        r = self.stage("--pulls-file", self.pulls())
+        self.assert_stage(r, "unpushed", {"kind": "manual", "action": "push"})
+        self.assertEqual(r["facts"]["default_branch"], "main")
         self.assertEqual([m["step"] for m in self.stage("--for", "revise")["missing"]], ["push"])
 
     def test_usage_errors_exit_2(self):
