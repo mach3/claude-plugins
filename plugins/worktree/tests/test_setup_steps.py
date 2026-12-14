@@ -55,8 +55,9 @@ class SetupStepsTest(unittest.TestCase):
     def test_env_tools_and_submodules_come_before_installs(self):
         self.track({"Gemfile.lock": "", "bun.lock": "", ".gitmodules": ""})
         write(os.path.join(self.repo, "mise.toml"), "")
+        write(os.path.join(self.repo, ".envrc"), "")
         self.assertEqual([s["trigger"] for s in self.steps()],
-                         ["mise.toml", ".gitmodules", "bun.lock", "Gemfile.lock"])
+                         [".envrc", "mise.toml", ".gitmodules", "bun.lock", "Gemfile.lock"])
 
     def test_only_the_root_counts(self):
         self.track({"frontend/pnpm-lock.yaml": "", "backend/uv.lock": "", "sub/mise.toml": ""})
