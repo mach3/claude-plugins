@@ -13,6 +13,7 @@ claude plugin install <plugin>@mach3
 |---|---|
 | [agent-guard](plugins/agent-guard) | A PreToolUse hook that denies or asks about dangerous Bash commands an AI agent runs |
 | [flow](plugins/flow) | Skills for the everyday development flow: issue, plan, build, polish, pr, revise and gate (carry an issue through to a mergeable pull request), commit (split by concern), principles and redteam (review against engineering principles or adversarially), and test-essentials, test-optimize and comment-optimize (tune tests and comments) |
+| [worktree](plugins/worktree) | Skills for working in git worktrees |
 
 ## Layout
 
