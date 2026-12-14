@@ -45,8 +45,10 @@ When it exits 1 because the main worktree is bare, run `git worktree list`, ask 
 
 From the `new` candidates, pick the ones the work needs:
 
-- **Usually needed**: environment files (`.env`, `.env.local`, `*.env`), local settings (`*.local.*`, `.claude/settings.local.json`, `.vscode/settings.json`), credentials and keys an app reads at run time, and files named in the source's `.worktreeinclude` (read that file; it holds paths, not secrets).
-- **Usually not**: logs, OS and editor files (`.DS_Store`), temporary files, local databases and dumps, and anything over 1 MiB. List them as left out, with the reason and, for large files, the size.
+- **Always needed**: files named in the source's `.worktreeinclude` (read that file; it holds paths, not secrets).
+- **Never proposed**: anything over 1 MiB. List it as left out, with its size.
+- **Usually needed**: environment files (`.env`, `.env.local`, `*.env`), local settings (`*.local.*`, `.claude/settings.local.json`, `.vscode/settings.json`), and credentials and keys an app reads at run time.
+- **Usually not**: logs, OS and editor files (`.DS_Store`), temporary files, and local databases and dumps. List them as left out, with the reason.
 
 Show, in one message:
 
