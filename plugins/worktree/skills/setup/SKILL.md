@@ -87,11 +87,11 @@ python3 ${CLAUDE_SKILL_DIR}/scripts/worktree_files.py copy --overwrite <path> --
 python3 ${CLAUDE_SKILL_DIR}/scripts/setup_steps.py
 ```
 
-It prints `steps`, each with `dir`, `trigger`, `command` and `nested`. Then read README, CLAUDE.md and CONTRIBUTING (at the worktree root, and in a step's `dir`) for documented setup steps, such as code generation.
+It prints `steps`, each with `trigger` and `command`, for the worktree root only. Then read README, CLAUDE.md and CONTRIBUTING at the worktree root for documented setup steps, such as code generation. Setup in other directories is out of this skill's scope: propose only commands that run from the root.
 
 Show one list of commands to run, in order:
 
-- the script's steps, except `nested` ones, which you list as available but do not propose unless the user asks;
+- the script's steps;
 - documented steps, except those the copy already covered (such as `cp .env.example .env`).
 
 Mark each command:
@@ -99,11 +99,11 @@ Mark each command:
 - **runs code from this branch**: package installs run lifecycle scripts, and documented scripts run the branch's code;
 - **touches shared state**: database migrations, resets and seeds, services, containers. Say so especially when a `flags` warning was raised, since the copied settings may point at the source's database or ports.
 
-When one directory has more than one lockfile, ask which package manager to use. Run nothing before the user approves the list.
+When the root has more than one lockfile, ask which package manager to use. Run nothing before the user approves the list.
 
 ## 5. Run
 
-Run the approved commands one at a time, in order, each as its own Bash call, from the worktree root (the `worktree` path that `scan` printed). Run a script step's `command` exactly as printed: a step in another directory starts with `cd <absolute dir> &&`, because corepack and mise pick the tool's version from the working directory. When a call has left the shell in another directory, run `cd "<worktree>"` as a call of its own before the next root step. Write a documented step for another directory the same way, as `cd "<worktree>/<dir>" && <command>`.
+Run the approved commands one at a time, in the order the script printed them, each as its own Bash call from the worktree root (the `worktree` path that `scan` printed). The commands are relative to the root, so before the first one, and after any call that may have left the shell elsewhere, run `cd "<worktree>"` as a call of its own. Run each command as printed, without adding `cd` or `&&` to it.
 
 - Stop at the first failure and report it. Summarize output; never echo environment values.
 - When a failure looks like a sandbox denial (`EPERM`, `operation not permitted`, a network or certificate error), give the user the command to run themselves with `! <command>`.

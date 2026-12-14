@@ -20,7 +20,7 @@ Prepares the worktree you are in. A new worktree has none of the main checkout's
 1. Lists the main checkout's files that this worktree ignores, leaving out dependency, build and cache directories, nested repositories, and large directories
 2. Proposes the ones the work needs (environment files, local settings, credentials), and copies them after you approve the list
 3. For a file that already exists here with different content, shows which keys or how many lines differ and which side is newer, and replaces it only if you choose to, after backing up the old copy
-4. Proposes setup commands from the lockfiles (`pnpm`, `npm`, `yarn`, `bun`, `uv`, `poetry`, `pipenv`, `bundle`, `composer`), `.gitmodules`, `.envrc`, `mise.toml` and the project's README, CLAUDE.md and CONTRIBUTING, and runs them one at a time after you approve them
+4. Proposes setup commands for the worktree root from its lockfiles (`pnpm`, `npm`, `yarn`, `bun`, `uv`, `poetry`, `pipenv`, `bundle`, `composer`), `.gitmodules`, `.envrc`, `mise.toml` and the project's README, CLAUDE.md and CONTRIBUTING, and runs them one at a time after you approve them
 
 It never shows the values in the files it copies, never copies a file this worktree does not ignore (a copy could be committed), and never deletes anything. When the repository's main worktree is bare, it asks which worktree to copy from.
 
@@ -31,7 +31,7 @@ It does not create or remove worktrees.
 | Script | Does |
 |---|---|
 | `skills/setup/scripts/worktree_files.py` | `scan` lists the candidates with their status (`new`, `same`, `differs`, `blocked`), a masked summary of each difference, and what it skipped and why. `copy` creates new files exclusively, and replaces a differing file only with `--overwrite` and the content hash shown to you, after a backup into the worktree's git directory; the new contents are staged there too, never in the working tree |
-| `skills/setup/scripts/setup_steps.py` | Lists the setup commands the worktree's files call for, to run from the worktree root |
+| `skills/setup/scripts/setup_steps.py` | Lists the setup commands the files at the worktree root call for |
 
 Git runs only in the current worktree: the main checkout is read as plain files, and the worktree's own ignore rules decide what counts as ignored. Claude Code's worktree-isolated sessions refuse git commands that run outside their worktree.
 
