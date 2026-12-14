@@ -35,7 +35,9 @@ permission prompt.
 
 Identify the repository and the exact plan from an issue number or URL, a local file, or the
 conversation. Do not assume that an issue number belongs to a repository when more than one
-repository is plausible. For a GitHub issue, fetch the title and URL read-only, and read the body
+repository is plausible. Whatever the plan source, note the repository's default branch for step 6
+(`gh repo view <owner/repo> --json nameWithOwner,defaultBranchRef`). For a GitHub issue, fetch the
+title and URL read-only, and read the body
 through a file, so it reaches the script unchanged:
 
 ```bash
@@ -199,8 +201,7 @@ Report concisely:
 - any plan item left incomplete or blocked;
 - confirmation that the changes remain uncommitted;
 - the next step, from the stage: run
-  `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`, with the default branch from
-  `gh repo view --json defaultBranchRef`. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`;
+  `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`, with the default branch from step 1. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`;
   on a task branch with uncommitted changes this is `uncommitted` → `/flow:commit`.
 
 Do not claim completion when required work or a verified in-scope defect remains unresolved.
