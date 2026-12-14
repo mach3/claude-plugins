@@ -34,3 +34,7 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: plugins/flow/tests
         run: python3 -m unittest -v
+      - name: worktree
+        if: ${{ !cancelled() }}
+        working-directory: plugins/worktree/tests
+        run: python3 -m unittest -v

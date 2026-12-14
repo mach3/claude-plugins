@@ -1,0 +1,11 @@
+{
+  "name": "worktree",
+  "description": "Skills for working in git worktrees",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["git", "worktree", "setup", "env", "dependencies"]
+}
