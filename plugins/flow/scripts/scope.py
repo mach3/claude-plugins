@@ -19,6 +19,15 @@ Prints one JSON object:
   warnings        reasons the merge-base may not be the task's base:
                   "detached", "upstream_not_default" (an upstream other
                   than origin/<default> or the branch's own origin/<head>)
+  kinds           for every path in files (a rename under its new path) and
+                  in untracked: {"added": [...], "deleted": [...]}, the sorted
+                  kinds of its added and deleted lines, each one of "comment"
+                  (a comment or blank line), "code", "test", "doc" or
+                  "config". A path whose lines are not read (a deletion, a
+                  binary file, a pure rename or mode change, an unreadable,
+                  empty or over 1 MiB untracked file) gets its file's kind instead, under
+                  "deleted" for a deletion, otherwise under "added" (and,
+                  for a rename, its old path's kind under "deleted").
 Paths are relative to root. On an error it prints a message to stderr, prints
 no JSON, and exits 1: outside a git repository, when --base REV is not a commit,
 without --base when origin/HEAD is not set, and when the merge-base cannot be
@@ -27,12 +36,56 @@ computed.
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+from fnmatch import fnmatchcase
 
 # "Binary files ... differ" is matched as text, so git must not translate it.
 GIT_ENV = dict(os.environ, LC_ALL="C")
 HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+COMMENT, CODE, TEST, DOC, CONFIG = "comment", "code", "test", "doc", "config"
+# Larger untracked files are not read: every scope.py caller pays for the read.
+MAX_READ_BYTES = 1024 * 1024
+
+# Every rule leans toward "code": a code line read as comment, test, doc or
+# config makes /flow:polish skip a step that had something to check.
+TEST_DIRS = {"test", "tests", "__tests__", "__mocks__"}
+TEST_NAMES = ("test_*.py", "*_test.py", "*_test.go", "*_spec.rb", "conftest.py", "*.test.*",
+              "*.spec.*", "*Test.java", "*Tests.swift")
+DOC_EXTS = {".md", ".markdown", ".rst", ".adoc"}
+CONFIG_EXTS = {".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+               ".properties", ".lock"}
+HASH_CONFIG_NAMES = (".gitignore", ".gitattributes", ".editorconfig", ".npmrc", ".dockerignore",
+                     ".env")
+CONFIG_NAMES = {*HASH_CONFIG_NAMES, ".nvmrc", ".prettierrc"}
+
+# Not a plain prefix: `*p = x` (Go) and `* {` (CSS) are code.
+STAR = "*"
+HASH = ("#",)
+C_STYLE = ("//", "/*", STAR)
+MARKERS = {
+    **dict.fromkeys((".py", ".sh", ".bash", ".zsh", ".rb", ".pl", ".r", ".yaml", ".yml", ".toml",
+                     ".cfg", ".conf", ".properties"), HASH),
+    ".ini": ("#", ";"),
+    **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt",
+                     ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".jsonc"), C_STYLE),
+    ".php": ("#",) + C_STYLE,
+    **dict.fromkeys((".css", ".scss", ".less"), ("/*", "*/")),
+    **dict.fromkeys((".html", ".xml", ".vue", ".svg"), ("<!--",)),
+    **dict.fromkeys((".sql", ".lua"), ("--",)),
+}
+NAME_MARKERS = dict.fromkeys(("Makefile", "Dockerfile", *HASH_CONFIG_NAMES), HASH)
+# Text after a closed block comment, as in `/** @type {X} */ const x = 1;`, is
+# not a comment. "//" is listed for `// old */ int y;`, which closes a block
+# comment opened on an earlier line.
+BLOCK_ENDS = {"/*": "*/", "*/": "*/", STAR: "*/", "//": "*/", "<!--": "-->"}
+BLOCK_OPENS = {"*/": "/*", "-->": "<!--"}
+DIRECTIVE_ATTACHED = ("!", "[", "/")
+DIRECTIVE_WORDS = ("go:", "+build", "@ts-", "eslint", "prettier-ignore", "biome-ignore", "istanbul ",
+                   "c8 ", "type:", "noqa", "pragma", "pylint:", "mypy:", "pyright:", "ruff:", "fmt:",
+                   "isort:", "-*-", "vim:", "webpackChunkName")
 
 
 class ScopeError(Exception):
@@ -81,32 +134,134 @@ def parse_name_status(raw):
     return entries
 
 
-def parse_hunks(raw):
-    hunks = []
-    for line in raw.splitlines():
-        m = HUNK.match(line)
-        if m:
-            count = int(m.group(2)) if m.group(2) is not None else 1
-            if count:
-                hunks.append([int(m.group(1)), count])
-    return hunks
-
-
 def is_binary(raw):
     return any(line.startswith(b"Binary files ") for line in raw.splitlines())
 
 
+def extension(name):
+    return os.path.splitext(name.lower())[1]
+
+
+def file_kind(path):
+    parts = path.split("/")
+    name = parts[-1]
+    if (any(part in TEST_DIRS for part in parts[:-1])
+            or any(fnmatchcase(name, pattern) for pattern in TEST_NAMES)):
+        return TEST
+    ext = extension(name)
+    if ext in DOC_EXTS:
+        return DOC
+    if ext in CONFIG_EXTS or name in CONFIG_NAMES:
+        return CONFIG
+    return CODE
+
+
+def after_marker(text, marker):
+    if marker == STAR:
+        if text.startswith("*/"):
+            return text[2:]
+        if text == "*" or text.startswith("* "):
+            return text[1:]
+        return None
+    return text[len(marker):] if text.startswith(marker) else None
+
+
+def is_directive(rest):
+    return rest.startswith(DIRECTIVE_ATTACHED) or rest.strip().startswith(DIRECTIVE_WORDS)
+
+
+def code_after_close(text, end):
+    if end is None:
+        return False
+    _, closed, tail = text.partition(end)
+    if not closed:
+        return False
+    tail = tail.strip()
+    opener = BLOCK_OPENS[end]
+    while tail.startswith(opener) and end in tail[len(opener):]:
+        tail = tail[len(opener):].partition(end)[2].strip()
+    return bool(tail)
+
+
+def line_kind(line, kind, markers):
+    text = line.strip()
+    if not text:
+        return COMMENT
+    for marker in markers:
+        rest = after_marker(text, marker)
+        if rest is not None:
+            if is_directive(rest):
+                return CODE
+            return kind if code_after_close(text, BLOCK_ENDS.get(marker)) else COMMENT
+    return kind
+
+
+def line_kinds(path, lines):
+    kind = file_kind(path)
+    if kind == DOC:
+        return {DOC} if lines else set()
+    name = path.split("/")[-1]
+    markers = NAME_MARKERS.get(name) or MARKERS.get(extension(name), ())
+    return {line_kind(line, kind, markers) for line in lines}
+
+
+def parse_diff(raw):
+    hunks, added, deleted = [], [], []
+    in_hunk = False
+    for line in raw.split(b"\n"):
+        m = HUNK.match(line)
+        if line.startswith(b"diff --git "):
+            in_hunk = False
+        elif m:
+            in_hunk = True
+            count = int(m.group(2)) if m.group(2) is not None else 1
+            if count:
+                hunks.append([int(m.group(1)), count])
+        elif in_hunk and line.startswith(b"+"):
+            added.append(decode(line[1:]))
+        elif in_hunk and line.startswith(b"-"):
+            deleted.append(decode(line[1:]))
+    return hunks, added, deleted
+
+
 def file_entry(root, base, status, path, old_path):
     entry = {"path": path, "status": status, "binary": False, "hunks": []}
+    added, deleted = set(), set()
     if old_path is not None:
         entry["old_path"] = old_path
-    if status != "D":
+    if status == "D":
+        deleted.add(file_kind(path))
+    else:
         paths = [literal(path)] + ([literal(old_path)] if old_path is not None else [])
         diff = git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M",
                    base, "--", *paths)
         binary = is_binary(diff)
-        entry.update(binary=binary, hunks=[] if binary else parse_hunks(diff))
-    return entry
+        entry["binary"] = binary
+        if not binary:
+            entry["hunks"], plus, minus = parse_diff(diff)
+            added = line_kinds(path, plus)
+            deleted = line_kinds(old_path or path, minus)
+        if not added and not deleted:
+            added = {file_kind(path)}
+            if old_path is not None:
+                deleted = {file_kind(old_path)}
+    return entry, added, deleted
+
+
+def untracked_kinds(root, raw_path, path):
+    # decode() replaces bytes that are not UTF-8, so a decoded name may not exist.
+    full = os.path.join(os.fsencode(root), raw_path)
+    try:
+        info = os.lstat(full)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_READ_BYTES:
+            return {file_kind(path)}
+        with open(full, "rb") as f:
+            content = f.read()
+    except OSError:
+        return {file_kind(path)}
+    if not content or b"\0" in content:
+        return {file_kind(path)}
+    return line_kinds(path, [decode(line) for line in content.splitlines()])
 
 
 def resolve_base(root, given, head, default):
@@ -150,17 +305,27 @@ def scope(cwd, given=None):
 
     base, source = resolve_base(root, given, head, default)
     changes = parse_name_status(git(root, "diff", "-z", "--name-status", "-M", base))
-    untracked = [decode(p) for p in
-                 git(root, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0") if p]
+    untracked = [(raw, decode(raw)) for raw in
+                 git(root, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0") if raw]
+    entries = [file_entry(root, base, *c) for c in changes]
+    path_kinds = [(entry["path"], added, deleted) for entry, added, deleted in entries]
+    path_kinds += [(path, untracked_kinds(root, raw, path), set()) for raw, path in untracked]
+    kinds = {}
+    for path, added, deleted in path_kinds:
+        current = kinds.setdefault(path, (set(), set()))
+        current[0].update(added)
+        current[1].update(deleted)
     return {
         "root": root,
         "default_branch": default,
         "head": head,
         "base": base,
         "base_source": source,
-        "files": [file_entry(root, base, *c) for c in changes],
-        "untracked": untracked,
+        "files": [entry for entry, _, _ in entries],
+        "untracked": [path for _, path in untracked],
         "warnings": warnings_for(root, head, default) if source == "merge-base" else [],
+        "kinds": {path: {"added": sorted(added), "deleted": sorted(deleted)}
+                  for path, (added, deleted) in kinds.items()},
     }
 
 
