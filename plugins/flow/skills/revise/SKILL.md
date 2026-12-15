@@ -1,7 +1,7 @@
 ---
 name: revise
 description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py:*)
 ---
 
 # Revise
@@ -22,11 +22,22 @@ permission prompt.
 
 ## 1. Resolve the pull request and baseline
 
-Determine the repository with a read-only command such as `gh repo view --json nameWithOwner`. Never guess between plausible repositories. Identify the open pull request for the current branch with `gh pr view --json number,url,state,headRefName,baseRefName,body`; if none is open, stop and report.
+Determine the repository and its default branch with a read-only command such as `gh repo view --json nameWithOwner,defaultBranchRef`. Never guess between plausible repositories. Identify the open pull request for the current branch with `gh pr view --json number,url,state,headRefName,baseRefName,body`; if none is open, stop and report.
 
-Stop with a clear report when the local branch and the reviewed code differ: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py` and read its `relation` to the branch on origin. If it is `behind` or `diverged`, ask the user to synchronize. If it is `ahead`, report the unpushed commits and ask whether to proceed, since reviewers have not seen them. If it is `absent` or `unknown`, report it (with `error` when set) and stop.
+Then check that the steps before this one are done, so the local branch matches the reviewed code:
 
-Read applicable `CLAUDE.md` files. Inspect status, staged changes, unstaged changes, and untracked files, and record which paths and hunks predate this task. All pre-existing changes are user-owned; preserve them and stop for clarification if safe ownership cannot be determined.
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default> --for revise
+```
+
+When the script fails, stop and report its message.
+
+Each entry of `missing` is a step to do first. Tell the user the step: a `manual` action in words (with `facts.error` for `check_remote`).
+
+- An entry with `skippable` false stops the skill, even when the user said to proceed.
+- A `push` entry with `skippable` true means unpushed commits that reviewers have not seen. Stop and say so, unless the user has explicitly said to proceed, in the arguments, earlier in the conversation, or in reply to this stop. Then continue, and name the skipped step in the report.
+
+Read applicable `CLAUDE.md` files. Record the starting `HEAD`. Inspect status, staged changes, unstaged changes, and untracked files, and record which paths and hunks predate this task. All pre-existing changes are user-owned; preserve them and stop for clarification if safe ownership cannot be determined.
 
 If `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py` prints a `linked_issue` (the branch is `<type>/<number>-…`), read that issue's body through a file in the session's scratchpad:
 
@@ -73,7 +84,7 @@ Implement in the parent agent so concurrent workers cannot race on the shared wo
 
 After all fixes, run the relevant formatter in path-scoped mode where possible, static checks, and focused tests. If a command is unavailable, unsafe, or too expensive, record the reason and residual risk.
 
-If the fixes materially changed control flow, contracts, persistence, concurrency, security, or test coverage, invoke `/code-review` at level `high` (pass `high` as the skill argument) once on the task-owned changes. Invoking this skill authorizes the parent agent to apply verified, in-scope findings from that pass after it returns. Verify each finding before editing, rerun affected checks, and do not start a second pass.
+Then invoke `/flow:polish` and follow it completely. Pass the starting `HEAD` from step 1 as the base, the review comments and the approved triage as the intent, and the pre-existing changes as excluded. This skill's invocation already covers the fixes `/flow:polish` applies.
 
 ## 5. Update the pull request and issue bodies
 
@@ -112,10 +123,11 @@ Report concisely:
 - a per-comment result table: comment link, classification, what changed and in which files, or the reason for declining;
 - threads awaiting a reviewer's response;
 - validation commands and results, including skipped checks and residual risk;
-- `/code-review` findings fixed or not applied, with reasons, if that pass ran;
+- the `/flow:polish` report, and every item it did not apply with its reason;
 - pull request and issue body updates applied, or why none were needed;
 - any accepted fix left incomplete or blocked;
+- the step skipped in step 1, when the user said to proceed with unpushed commits;
 - confirmation that the changes remain uncommitted and that no reply or resolve was posted;
-- the next step: after the user commits and pushes, run `/flow:gate` to judge whether the pull request can be merged.
+- the next step, from the stage: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`. With uncommitted fixes this is `uncommitted` → `/flow:commit`; add that pushing follows the commit, and then `/flow:gate`.
 
 Do not claim completion when an accepted fix or a verified in-scope defect remains unresolved.

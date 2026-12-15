@@ -11,7 +11,8 @@ flowchart TD
         s1b --> s1c["Map the plan onto the code<br/>files, symbols, tests, commands"]
     end
 
-    s1 -- "no plan / not implementation-ready" --> stopPlan(["Stop: name the missing decisions<br/>suggest /flow:plan for an issue"])
+    s1 -- "no plan / not implementation-ready" --> stopPlan(["Stop: name the missing decisions<br/>an issue without a plan (stage.py --for build): name /flow:plan"])
+    s1 -- "issue without a plan,<br/>user said to proceed" --> s1b
     s1b -- "ownership of existing changes unclear" --> askOwner(["Stop: ask the user"])
 
     s1c --> gate{"2. Readiness gate"}
@@ -42,7 +43,7 @@ flowchart TD
     sr --> s6
 
     subgraph S6["6. Final verification and handoff"]
-        s6["Check against the baseline and plan (prove-it-works)<br/>no unrelated change, no commit"] --> report["Report<br/>including the polish result<br/>changes stay uncommitted"]
+        s6["Check against the baseline and plan (prove-it-works)<br/>no unrelated change, no commit"] --> report["Report<br/>including the polish result and skipped steps<br/>changes stay uncommitted<br/>next step from stage.py"]
     end
 
     report --> done(["Done: waiting for the user's review"])

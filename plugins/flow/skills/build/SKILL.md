@@ -1,7 +1,7 @@
 ---
 name: build
 description: Validate and implement a prepared plan from a GitHub issue, local document, or conversation on a dedicated task branch; verify the work, run /flow:polish, and report the uncommitted result. Use when the user says "/flow:build", "implement this plan" or "implement issue #N"; do not use to create the plan, commit, push, or open a pull request.
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*)
 ---
 
 # Build
@@ -19,7 +19,8 @@ permission prompt.
   Resolve routine implementation mechanics from repository evidence, but do not silently redesign
   the plan.
 - If the plan is absent or not implementation-ready, stop and identify the missing decisions.
-  Suggest `/flow:plan` when the source is a GitHub issue that still needs a plan.
+  For a GitHub issue without a plan, stop with `/flow:plan` as the step to run first, unless the
+  user has explicitly said to proceed without one (step 1).
 - If the plan conflicts with the current repository, distinguish a stale factual detail from a
   material product or architecture decision. Correct the former using verified repository evidence;
   ask the user about the latter before editing affected code.
@@ -34,7 +35,9 @@ permission prompt.
 
 Identify the repository and the exact plan from an issue number or URL, a local file, or the
 conversation. Do not assume that an issue number belongs to a repository when more than one
-repository is plausible. For a GitHub issue, fetch the title and URL read-only, and read the body
+repository is plausible. Whatever the plan source, note the repository's default branch for step 6
+(`gh repo view <owner/repo> --json nameWithOwner,defaultBranchRef`). For a GitHub issue, fetch the
+title and URL read-only, and read the body
 through a file, so it reaches the script unchanged:
 
 ```bash
@@ -46,9 +49,24 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <body.md>
 
 Put the files in the session's scratchpad. Stop and report when `curl` or `extract` fails. `read`
 prints the sections under either Japanese or English headings. The plan is its `plan.text` (the
-managed `<!-- implementation-plan:start -->` block). When `plan` is null, there is no usable plan:
-with `warnings` containing `markers`, report that the markers are malformed. When
-`completion_criteria` is null, find the completion criteria by reading the body, and say so.
+managed `<!-- implementation-plan:start -->` block). When `completion_criteria` is null, find the
+completion criteria by reading the body, and say so.
+
+Then check that the issue's earlier step is done, reusing the same response file:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --for build --issue <number> --issue-file <issue.json>
+```
+
+When the script fails, stop and report its message. When `missing` is empty, the issue has a plan. Otherwise it holds one `plan` entry:
+
+- `skippable` false: the plan markers are malformed. Report it and stop, even when the user said to proceed.
+- `skippable` true: the issue has no plan. Stop, and name `/flow:plan <number>` as the step to run
+  first. When the user has explicitly said to proceed without a plan, in the arguments, earlier in
+  the conversation, or in reply to this stop, continue instead: the issue body is the plan source,
+  step 2's readiness gate still applies, and the final report names the skipped step.
+
+A plan from a local document or the conversation has no such check.
 
 Read applicable `CLAUDE.md` files. Confirm that the working directory is a Git worktree, then inspect
 status, staged changes, unstaged changes, and untracked files before editing. Record which paths and
@@ -181,6 +199,10 @@ Report concisely:
 - the `/flow:polish` report: static quality scan, simplifications, comment optimization, test
   optimization, principles review, review fixes, and every item not applied with its reason;
 - any plan item left incomplete or blocked;
-- confirmation that the changes remain uncommitted.
+- the step skipped in step 1, when the user said to proceed without a plan;
+- confirmation that the changes remain uncommitted;
+- the next step, from the stage: run
+  `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`, with the default branch from step 1. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`;
+  on a task branch with uncommitted changes this is `uncommitted` → `/flow:commit`.
 
 Do not claim completion when required work or a verified in-scope defect remains unresolved.

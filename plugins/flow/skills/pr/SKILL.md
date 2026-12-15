@@ -1,7 +1,7 @@
 ---
 name: pr
 description: Draft a GitHub pull request for the current branch from its commits, diff, and the conversation that produced them, present the exact draft for review, and create the pull request only after explicit approval. Use when the user says "/flow:pr", "open a pull request", "create a PR" or "write up a pull request"; do not use to update an existing pull request, commit, or push.
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
 ---
 
 # PR
@@ -21,13 +21,23 @@ permission prompt.
 
 ## 1. Resolve the branch and its state
 
-Determine the repository with a read-only command such as `gh repo view --json nameWithOwner,defaultBranchRef`. Never guess between plausible repositories.
+Determine the repository and its default branch with a read-only command such as `gh repo view --json nameWithOwner,defaultBranchRef`. Never guess between plausible repositories.
 
-Run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py`. It prints the current `branch`, the `default_branch`, whether the working tree is `dirty`, and the branch's `relation` to its copy on origin. Confirm the current branch is not the default branch. Then check, in this order, and stop with a clear report on the first failure:
+Check, in this order, and stop with a clear report on the first failure:
 
 1. An open pull request already exists for the branch (`gh pr view --json url,number,state` shows `state` `OPEN`) → report its URL and stop. A closed or merged one does not stop this skill. This skill creates; it does not update.
-2. `dirty` is true and the changes belong to this work → report them and stop; the user decides whether to commit first.
-3. `relation` is not `equal` → ask the user to push, then re-check. Do not push. For `unknown`, report `error` when it is set: the remote could not be reached.
+2. The steps before this one are done:
+
+   ```bash
+   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default> --for pr
+   ```
+
+   When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. The only file it can ask for is the issue the branch is named for; "2. Gather context" reads that same file. When `curl` or the script fails, stop and report its message.
+
+   Each entry of `missing` is a step to do first. Tell the user the step: a `skill` command as it is, a `manual` action in words (with `facts.error` for `check_remote`).
+   - Any entry with `skippable` false stops the skill, even when the user said to proceed. Do not push.
+   - A `commit` entry counts only when the uncommitted changes belong to this work. When they do not, drop it and say so in the final report.
+   - Any other entry with `skippable` true stops the skill unless the user has explicitly said to proceed, in the arguments, earlier in the conversation, or in reply to the stop. Then continue, and name the skipped step in the final report, not in the pull request body.
 
 Use the repository's default branch as the base unless the user names another.
 
@@ -37,11 +47,9 @@ Collect, read-only:
 
 - commits on the branch (`git log origin/<base>..HEAD`) and the full diff (`git diff origin/<base>...HEAD`); the local `<base>` can be stale in a worktree;
 - the identifiers in the branch name, from `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py`: the GitHub issue number is `linked_issue` (set only for `<type>/<number>-…`), and a Jira-style key is `prefix` when `prefix_kind` is `ticket`;
-- the linked GitHub issue, when there is a `linked_issue` — its body, including the Completion criteria and the managed `<!-- implementation-plan:start -->` block with its Decisions (or their Japanese headings, 完了条件 and 確定した判断). Read it through a file in the session's scratchpad:
+- the linked GitHub issue, when there is a `linked_issue` — its body, including the Completion criteria and the managed `<!-- implementation-plan:start -->` block with its Decisions (or their Japanese headings, 完了条件 and 確定した判断). Read it from the file step 1 fetched:
 
   ```bash
-  curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
-    -o <issue.json> https://api.github.com/repos/<owner>/<repo>/issues/<number>
   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-body.md>
   python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
   ```
@@ -114,4 +122,12 @@ Do not pass `--head`. gh uses the current branch, which step 1 confirmed is push
 
 Pass only metadata that appeared in the approved draft. Do not add labels, reviewers, assignees, projects, or `--draft` that were not shown.
 
-If creation fails, report the error without altering the approved content. If it is unclear whether creation succeeded, check `gh pr view` before retrying so a duplicate is not opened. On success, report the pull request URL and number, then stop.
+If creation fails, report the error without altering the approved content. If it is unclear whether creation succeeded, check `gh pr view` before retrying so a duplicate is not opened.
+
+On success, report the pull request URL and number, any step skipped in step 1, and the next step. Take the next step from the stage:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>
+```
+
+When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`, normally `pr_open` → `/flow:gate`. When the stage is `uncommitted` because the tree was dirty (a skipped `commit`, or changes that are not this work's), report instead that the pull request is open and the next step is `/flow:gate`, and note the uncommitted changes separately. Then stop.
