@@ -74,16 +74,17 @@ MARKERS = {
     ".php": ("#",) + C_STYLE,
     **dict.fromkeys((".css", ".scss", ".less"), ("/*", "*/")),
     **dict.fromkeys((".html", ".xml", ".vue", ".svg"), ("<!--",)),
-    **dict.fromkeys((".sql", ".lua"), ("--",)),
+    ".sql": ("--",),
+    # Before "--", or `--[[` would read as a `[` directive like Rust's `#[`.
+    ".lua": ("--[[", "--"),
 }
 NAME_MARKERS = dict.fromkeys(("Makefile", "Dockerfile", *HASH_CONFIG_NAMES), HASH)
 # Text after a closed block comment, as in `/** @type {X} */ const x = 1;`, is
-# not a comment. A line-comment marker is listed for `// old */ int y;`, which
-# closes a block comment opened on an earlier line, only in languages with
-# `/* */` blocks: in Python or YAML, `# src/**/*.py` is a whole comment.
+# not a comment. "#" maps to "*/" only in LANG_BLOCK_ENDS: in Python or YAML,
+# `# src/**/*.py` is a whole comment.
 BLOCK_ENDS = {"/*": "*/", "*/": "*/", STAR: "*/", "//": "*/", "<!--": "-->"}
-LINE_BLOCK_ENDS = {".php": {"#": "*/"}, ".sql": {"--": "*/"}}
-BLOCK_OPENS = {"*/": "/*", "-->": "<!--"}
+LANG_BLOCK_ENDS = {".php": {"#": "*/"}, ".sql": {"--": "*/"}, ".lua": {"--[[": "]]", "--": "]]"}}
+BLOCK_OPENS = {"*/": "/*", "-->": "<!--", "]]": "--[["}
 DIRECTIVE_ATTACHED = ("!", "[", "/")
 DIRECTIVE_WORDS = ("go:", "+build", "@ts-", "eslint", "prettier-ignore", "biome-ignore", "istanbul ",
                    "c8 ", "type:", "noqa", "pragma", "pylint:", "mypy:", "pyright:", "ruff:", "fmt:",
@@ -169,7 +170,9 @@ def after_marker(text, marker):
 
 
 def is_directive(rest):
-    return rest.startswith(DIRECTIVE_ATTACHED) or rest.strip().startswith(DIRECTIVE_WORDS)
+    # TypeScript reads `/** @ts-ignore */` as a directive: its regex skips leading "*".
+    return (rest.startswith(DIRECTIVE_ATTACHED)
+            or rest.strip().lstrip("*").lstrip().startswith(DIRECTIVE_WORDS))
 
 
 def closed_comment_kind(text, end, kind, markers):
@@ -214,7 +217,7 @@ def line_kinds(path, lines):
     name = path.split("/")[-1]
     ext = extension(name)
     markers = NAME_MARKERS.get(name) or MARKERS.get(ext, ())
-    ends = dict(BLOCK_ENDS, **LINE_BLOCK_ENDS.get(ext, {}))
+    ends = dict(BLOCK_ENDS, **LANG_BLOCK_ENDS.get(ext, {}))
     return {line_kind(line, kind, markers, ends) for line in lines}
 
 

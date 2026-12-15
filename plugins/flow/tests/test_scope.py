@@ -160,7 +160,9 @@ class ScopeTest(unittest.TestCase):
                  "t.html": ("<!-- a --> <!-- prettier-ignore -->\n", "code"),
                  "u.php": ("# old */ $y = 1;\n", "code"), "v.sql": ("-- old */ select 1;\n", "code"),
                  "w.py": ("# matches src/**/*.py\n", "comment"),
+                 "y.lua": ("-- old ]] y = 1\n", "code"), "z.lua": ("--[[ note ]]\n", "comment"),
                  "x.test.js": ("/* a */ // eslint-disable-line\n", "code"),
+                 "ab.ts": ("/** @ts-ignore */\n", "code"), "ac.ts": ("/* a */ /** @ts-expect-error */\n", "code"),
                  "i.md": ("# Heading\n", "doc")}
         self.commit(dict({path: "" for path in added}, **{"j.sql": "-- x\nselect 1;\n"}))
         for path, (text, _) in added.items():
