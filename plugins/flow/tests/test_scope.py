@@ -155,6 +155,12 @@ class ScopeTest(unittest.TestCase):
                  "n.js": ("/* closed */\n", "comment"),
                  "o.js": ("/* a */ x = 1; /* b */\n", "code"), "p.c": ("// x */ int y;\n", "code"),
                  "q.test.ts": ("/** @type {X} */ const x = 1;\n", "test"),
+                 "r.js": ("/* a */ /* eslint-disable */\n", "code"),
+                 "s.test.js": (" */ /* eslint-disable-next-line */\n", "code"),
+                 "t.html": ("<!-- a --> <!-- prettier-ignore -->\n", "code"),
+                 "u.php": ("# old */ $y = 1;\n", "code"), "v.sql": ("-- old */ select 1;\n", "code"),
+                 "w.py": ("# matches src/**/*.py\n", "comment"),
+                 "x.test.js": ("/* a */ // eslint-disable-line\n", "code"),
                  "i.md": ("# Heading\n", "doc")}
         self.commit(dict({path: "" for path in added}, **{"j.sql": "-- x\nselect 1;\n"}))
         for path, (text, _) in added.items():

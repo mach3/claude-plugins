@@ -78,9 +78,11 @@ MARKERS = {
 }
 NAME_MARKERS = dict.fromkeys(("Makefile", "Dockerfile", *HASH_CONFIG_NAMES), HASH)
 # Text after a closed block comment, as in `/** @type {X} */ const x = 1;`, is
-# not a comment. "//" is listed for `// old */ int y;`, which closes a block
-# comment opened on an earlier line.
+# not a comment. A line-comment marker is listed for `// old */ int y;`, which
+# closes a block comment opened on an earlier line, only in languages with
+# `/* */` blocks: in Python or YAML, `# src/**/*.py` is a whole comment.
 BLOCK_ENDS = {"/*": "*/", "*/": "*/", STAR: "*/", "//": "*/", "<!--": "-->"}
+LINE_BLOCK_ENDS = {".php": {"#": "*/"}, ".sql": {"--": "*/"}}
 BLOCK_OPENS = {"*/": "/*", "-->": "<!--"}
 DIRECTIVE_ATTACHED = ("!", "[", "/")
 DIRECTIVE_WORDS = ("go:", "+build", "@ts-", "eslint", "prettier-ignore", "biome-ignore", "istanbul ",
@@ -170,20 +172,29 @@ def is_directive(rest):
     return rest.startswith(DIRECTIVE_ATTACHED) or rest.strip().startswith(DIRECTIVE_WORDS)
 
 
-def code_after_close(text, end):
+def closed_comment_kind(text, end, kind, markers):
     if end is None:
-        return False
+        return COMMENT
     _, closed, tail = text.partition(end)
     if not closed:
-        return False
+        return COMMENT
     tail = tail.strip()
     opener = BLOCK_OPENS[end]
-    while tail.startswith(opener) and end in tail[len(opener):]:
-        tail = tail[len(opener):].partition(end)[2].strip()
-    return bool(tail)
+    while tail.startswith(opener):
+        body, closed, rest = tail[len(opener):].partition(end)
+        if is_directive(body):
+            return CODE
+        if not closed:
+            break
+        tail = rest.strip()
+    for marker in markers:
+        rest = after_marker(tail, marker)
+        if rest is not None and is_directive(rest):
+            return CODE
+    return kind if tail else COMMENT
 
 
-def line_kind(line, kind, markers):
+def line_kind(line, kind, markers, ends):
     text = line.strip()
     if not text:
         return COMMENT
@@ -192,7 +203,7 @@ def line_kind(line, kind, markers):
         if rest is not None:
             if is_directive(rest):
                 return CODE
-            return kind if code_after_close(text, BLOCK_ENDS.get(marker)) else COMMENT
+            return closed_comment_kind(text, ends.get(marker), kind, markers)
     return kind
 
 
@@ -201,8 +212,10 @@ def line_kinds(path, lines):
     if kind == DOC:
         return {DOC} if lines else set()
     name = path.split("/")[-1]
-    markers = NAME_MARKERS.get(name) or MARKERS.get(extension(name), ())
-    return {line_kind(line, kind, markers) for line in lines}
+    ext = extension(name)
+    markers = NAME_MARKERS.get(name) or MARKERS.get(ext, ())
+    ends = dict(BLOCK_ENDS, **LINE_BLOCK_ENDS.get(ext, {}))
+    return {line_kind(line, kind, markers, ends) for line in lines}
 
 
 def parse_diff(raw):
