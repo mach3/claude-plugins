@@ -253,6 +253,24 @@ class StageTest(unittest.TestCase):
         self.assertEqual([(m["step"], m["skippable"]) for m in r["missing"]],
                          [("plan", True), ("commit", True), ("push", False)])
 
+    def test_pr_never_skips_a_branch_that_differs_from_origin(self):
+        self.branch("chore/x")
+        self.commit(self.repo, "b")
+        self.push("chore/x")
+        self.commit(self.repo, "c")
+        self.assertEqual([(m["step"], m["skippable"]) for m in self.stage("--for", "pr")["missing"]],
+                         [("push", False)])
+        git(self.other, "fetch", "-q")
+        git(self.other, "checkout", "-q", "chore/x")
+        self.commit(self.other, "d")
+        git(self.other, "push", "-q", "origin", "chore/x")
+        git(self.repo, "fetch", "-q")
+        self.assertEqual([(m["step"], m["skippable"]) for m in self.stage("--for", "pr")["missing"]],
+                         [("sync", False)])
+        git(self.repo, "remote", "set-url", "origin", os.path.join(self.tmp.name, "missing.git"))
+        self.assertEqual([(m["step"], m["skippable"]) for m in self.stage("--for", "pr")["missing"]],
+                         [("remote", False)])
+
     def test_pr_ready_on_a_branch_without_an_issue(self):
         self.branch("chore/cleanup")
         self.commit(self.repo, "b")
