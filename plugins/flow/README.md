@@ -61,7 +61,7 @@ Implements the plan from an issue (or a document or the conversation) on a new t
 
 #### `/flow:polish`
 
-The quality pass after implementing: a static scan (fallow, where the project uses it), `/simplify`, `/flow:comment-optimize`, `/flow:test-essentials`, `/flow:principles review`, and `/code-review`. It verifies each finding before fixing it, and leaves the result uncommitted.
+The quality pass after implementing: a static scan (fallow, where the project uses it), `/simplify`, `/flow:comment-optimize`, `/flow:test-essentials`, `/flow:principles review`, and `/code-review`. Which steps run is decided by the kinds of the changed lines that `scripts/scope.py` reports, so a comment-only change skips the steps that have nothing to check, and the report names the kinds behind each skip. It verifies each finding before fixing it, and leaves the result uncommitted.
 
 #### `/flow:pr`
 
@@ -137,7 +137,7 @@ The mechanical steps run as scripts, so they give the same answer every time:
 
 | Script | Used by | Does |
 |---|---|---|
-| `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
+| `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines, and classifies each changed line as comment, code, test, doc or config. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
 | `scripts/branch_ids.py` | commit, pr, revise, gate, `stage.py` | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
 | `scripts/issue_body.py` | issue, plan, build, pr, revise, gate, `stage.py` | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
 | `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
