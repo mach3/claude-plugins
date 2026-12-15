@@ -199,6 +199,7 @@ Report concisely:
 - the `/flow:polish` report: static quality scan, simplifications, comment optimization, test
   optimization, principles review, review fixes, and every item not applied with its reason;
 - any plan item left incomplete or blocked;
+- the step skipped in step 1, when the user said to proceed without a plan;
 - confirmation that the changes remain uncommitted;
 - the next step, from the stage: run
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`, with the default branch from step 1. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`;

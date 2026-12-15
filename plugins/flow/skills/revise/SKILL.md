@@ -126,6 +126,7 @@ Report concisely:
 - the `/flow:polish` report, and every item it did not apply with its reason;
 - pull request and issue body updates applied, or why none were needed;
 - any accepted fix left incomplete or blocked;
+- the step skipped in step 1, when the user said to proceed with unpushed commits;
 - confirmation that the changes remain uncommitted and that no reply or resolve was posted;
 - the next step, from the stage: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`. With uncommitted fixes this is `uncommitted` → `/flow:commit`; add that pushing follows the commit, and then `/flow:gate`.
 
