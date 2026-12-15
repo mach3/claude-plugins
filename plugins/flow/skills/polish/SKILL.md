@@ -25,7 +25,9 @@ permission prompt.
 - Edit only task-owned changes. Report useful but out-of-scope work instead of absorbing it.
 - Run every step below. Skip one only when its own skip condition applies; a change being small or
   simple is not a skip condition. The final report names, for each step, whether it ran or which
-  condition skipped it.
+  condition skipped it. The skip conditions are the step table in step 1, step 2's adoption check,
+  step 5's test command, and `/flow:comment-optimize` stopping on its own when there are no
+  comments in scope.
 
 ## 1. Establish the review scope
 
@@ -56,7 +58,8 @@ scope.py's `kinds` gives, for each changed or untracked path, the kinds of its a
 lines: `comment` (a comment or blank line), `code`, `test`, `doc` or `config`. Over the task-owned
 paths, A is the union of `added`, D the union of `deleted`, and Changed is A ∪ D. Leave out a path
 that is excluded as a whole, and count a path with only some hunks excluded in full: counting too
-much only runs more steps. A task-owned path missing from `kinds` counts as added `code`.
+much only runs more steps. A task-owned path missing from `kinds`, or every task-owned path when
+the `kinds` field is missing, counts as added `code`.
 
 Steps 3–7 run when their row holds. Otherwise skip the step and record A and D for the final
 report:
