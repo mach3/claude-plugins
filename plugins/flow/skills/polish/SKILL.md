@@ -26,8 +26,8 @@ permission prompt.
 - Run every step below. Skip one only when its own skip condition applies; a change being small or
   simple is not a skip condition. The final report names, for each step, whether it ran or which
   condition skipped it. The skip conditions are the step table in step 1, step 2's adoption check,
-  step 5's test command, and `/flow:comment-optimize` stopping on its own when there are no
-  comments in scope.
+  step 5's test command, `/flow:comment-optimize` stopping on its own when there are no comments in
+  scope, and `/flow:test-essentials` skipping on its own when the changes give it nothing to test.
 
 ## 1. Establish the review scope
 
@@ -143,7 +143,8 @@ the task-owned changes after simplification and comment optimization. The tests 
 are task-owned changes for the rest of this workflow.
 
 Rerun scope.py first (step 1), and skip this step when the step table says so; when the missing
-test command is the reason, record that instead of A and D.
+test command is the reason, record that instead of A and D. `/flow:test-essentials` may still skip
+itself, for example when the only `code` is a file no test can exercise; record its reason.
 
 A real bug it finds in the code under test is a defect: fix it within the intent as in step 3, or
 report it when the fix needs a product or architecture decision.
