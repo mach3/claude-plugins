@@ -107,6 +107,114 @@ class ScopeTest(unittest.TestCase):
         git(self.repo, "push", "-q", "-u", "origin", "feat/1-x")
         self.assertEqual(self.scope()["warnings"], [])
 
+    def commit(self, files):
+        for path, text in files.items():
+            write(self.repo, path, text)
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "base")
+
+    def kinds(self):
+        return self.scope()["kinds"]
+
+    def test_kinds_of_comment_edits_and_deletions(self):
+        self.commit({"edit.py": "# old\nvalue = 1\n", "drop_comment.py": "a = 1\n# gone\n",
+                     "drop_code.py": "a = 1\nb = 2\n"})
+        write(self.repo, "edit.py", "# new\nvalue = 1\n")
+        write(self.repo, "drop_comment.py", "a = 1\n")
+        write(self.repo, "drop_code.py", "a = 1\n")
+        git(self.repo, "rm", "-q", "gone.txt")
+        r = self.scope()
+        self.assertEqual(r["kinds"]["edit.py"], {"added": ["comment"], "deleted": ["comment"]})
+        self.assertEqual(r["kinds"]["drop_comment.py"], {"added": [], "deleted": ["comment"]})
+        self.assertEqual(r["kinds"]["drop_code.py"], {"added": [], "deleted": ["code"]})
+        self.assertEqual(r["kinds"]["gone.txt"], {"added": [], "deleted": ["code"]})
+        gone = self.files(r)["gone.txt"]
+        self.assertEqual((gone["hunks"], gone["binary"]), ([], False))
+
+    def test_kinds_of_test_files_and_mixed_changes(self):
+        self.commit({"tests/test_code.py": "def test():\n    pass\n",
+                     "tests/test_note.py": "def test():\n    pass\n",
+                     "mixed.py": "a = 1\n", "x.zzz": "a\n"})
+        write(self.repo, "tests/test_code.py", "def test():\n    assert True\n")
+        write(self.repo, "tests/test_note.py", "def test():\n    # why\n    pass\n")
+        write(self.repo, "mixed.py", "# note\na = 2\n")
+        write(self.repo, "x.zzz", "a\n# hi\n")
+        kinds = self.kinds()
+        self.assertEqual(kinds["tests/test_code.py"], {"added": ["test"], "deleted": ["test"]})
+        self.assertEqual(kinds["tests/test_note.py"], {"added": ["comment"], "deleted": []})
+        self.assertEqual(kinds["mixed.py"], {"added": ["code", "comment"], "deleted": ["code"]})
+        self.assertEqual(kinds["x.zzz"], {"added": ["code"], "deleted": []})
+
+    def test_lines_that_look_like_comments_or_headers(self):
+        added = {"a.c": ("#include <x.h>\n", "code"), "b.go": ("*p = x\n", "code"),
+                 "c.css": ("* { margin: 0 }\n", "code"), "d.go": ("//go:build linux\n", "code"),
+                 "e.py": ("#!/usr/bin/env python3\n", "code"), "f.c": ("++i;\n", "code"),
+                 "g_test.go": ("//go:build linux\n", "code"), "h.ts": (" * text\n", "comment"),
+                 "k.rs": ("/// Doc test\n", "code"), "l.py": ("# type: ignore\n", "code"),
+                 "m.js": ("/** @type {X} */ const x = 1;\n", "code"),
+                 "n.js": ("/* closed */\n", "comment"),
+                 "o.js": ("/* a */ x = 1; /* b */\n", "code"), "p.c": ("// x */ int y;\n", "code"),
+                 "q.test.ts": ("/** @type {X} */ const x = 1;\n", "test"),
+                 "r.js": ("/* a */ /* eslint-disable */\n", "code"),
+                 "s.test.js": (" */ /* eslint-disable-next-line */\n", "code"),
+                 "t.html": ("<!-- a --> <!-- prettier-ignore -->\n", "code"),
+                 "u.php": ("# old */ $y = 1;\n", "code"), "v.sql": ("-- old */ select 1;\n", "code"),
+                 "w.py": ("# matches src/**/*.py\n", "comment"),
+                 "y.lua": ("-- old ]] y = 1\n", "code"), "z.lua": ("--[[ note ]]\n", "comment"),
+                 "x.test.js": ("/* a */ // eslint-disable-line\n", "code"),
+                 "ab.ts": ("/** @ts-ignore */\n", "code"), "ac.ts": ("/* a */ /** @ts-expect-error */\n", "code"),
+                 "i.md": ("# Heading\n", "doc")}
+        self.commit(dict({path: "" for path in added}, **{"j.sql": "-- x\nselect 1;\n"}))
+        for path, (text, _) in added.items():
+            write(self.repo, path, text)
+        write(self.repo, "j.sql", "select 1;\n")
+        kinds = self.kinds()
+        for path, (_, kind) in added.items():
+            with self.subTest(path=path):
+                self.assertEqual(kinds[path], {"added": [kind], "deleted": []})
+        self.assertEqual(kinds["j.sql"], {"added": [], "deleted": ["comment"]})
+
+    def test_kinds_of_config_files(self):
+        self.commit({"settings.yaml": "a: 1\n", "package.json": "{}\n"})
+        write(self.repo, "settings.yaml", "a: 2\n# why\n")
+        write(self.repo, "package.json", '{"a": 1}\n')
+        kinds = self.kinds()
+        self.assertEqual(kinds["settings.yaml"],
+                         {"added": ["comment", "config"], "deleted": ["config"]})
+        self.assertEqual(kinds["package.json"], {"added": ["config"], "deleted": ["config"]})
+
+    def test_a_binary_or_mode_only_change_reports_its_file_kind(self):
+        with open(os.path.join(self.repo, "blob.bin"), "wb") as f:
+            f.write(b"\0\1\2")
+        git(self.repo, "add", "blob.bin")
+        os.chmod(os.path.join(self.repo, "a.txt"), 0o755)
+        kinds = self.kinds()
+        self.assertEqual(kinds["blob.bin"], {"added": ["code"], "deleted": []})
+        self.assertEqual(kinds["a.txt"], {"added": ["code"], "deleted": []})
+
+    def test_a_pure_rename_reports_both_file_kinds(self):
+        git(self.repo, "mv", "old.txt", "renamed.md")
+        self.assertEqual(self.kinds()["renamed.md"], {"added": ["doc"], "deleted": ["code"]})
+
+    def test_a_path_both_deleted_and_untracked_gets_the_union(self):
+        self.commit({"x.py": "a = 1\n"})
+        git(self.repo, "rm", "-q", "--cached", "x.py")
+        write(self.repo, "x.py", "# note\n")
+        self.assertEqual(self.kinds()["x.py"], {"added": ["comment"], "deleted": ["code"]})
+
+    def test_kinds_of_untracked_files(self):
+        write(self.repo, "u.py", "# c\nx = 1\n")
+        with open(os.path.join(self.repo, "u.bin"), "wb") as f:
+            f.write(b"\0\1")
+        os.mkdir(os.path.join(self.repo, "dir"))
+        os.symlink("dir", os.path.join(self.repo, "link"))
+        write(self.repo, "big.py", "# c\n" * (1024 * 1024))
+        kinds = self.kinds()
+        self.assertEqual(kinds["big.py"], {"added": ["code"], "deleted": []})
+        self.assertEqual(kinds["u.py"], {"added": ["code", "comment"], "deleted": []})
+        self.assertEqual(kinds["u.bin"], {"added": ["code"], "deleted": []})
+        self.assertEqual(kinds["link"], {"added": ["code"], "deleted": []})
+
     def test_errors(self):
         outside = os.path.join(self.tmp.name, "plain")
         os.mkdir(outside)

@@ -25,7 +25,9 @@ permission prompt.
 - Edit only task-owned changes. Report useful but out-of-scope work instead of absorbing it.
 - Run every step below. Skip one only when its own skip condition applies; a change being small or
   simple is not a skip condition. The final report names, for each step, whether it ran or which
-  condition skipped it.
+  condition skipped it. The skip conditions are the step table in step 1, step 2's adoption check,
+  step 5's test command, `/flow:comment-optimize` stopping on its own when there are no comments in
+  scope, and `/flow:test-essentials` skipping on its own when the changes give it nothing to test.
 
 ## 1. Establish the review scope
 
@@ -33,8 +35,9 @@ Resolve three inputs. A calling skill passes them explicitly; otherwise derive t
 
 - **Base** — the commit that predates the task. Run
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py`, adding `--base <rev>` when a caller passed a
-  base. It prints `base` (`HEAD` on the default branch, otherwise the merge-base with the remote
-  default branch), the changed `files` with their changed lines in `hunks`, and `untracked`. When it
+  base. Run it even when a caller passed the base, because its `kinds` decide the steps below. It
+  prints `base` (`HEAD` on the default branch, otherwise the merge-base with the remote default
+  branch), the changed `files` with their changed lines in `hunks`, `untracked`, and `kinds`. When it
   exits non-zero, or its `warnings` list is not empty, ask the user for the base and run it again
   with `--base`. State the chosen base.
 - **Intent** — the implementation plan, or the request the change answers. Without a plan, review
@@ -48,6 +51,33 @@ minus the excluded changes. Stop when there are none, or when ownership cannot b
 
 Identify the project's formatter, static checks, and tests that cover the task-owned changes, for
 rerunning after each round of edits.
+
+### Step table
+
+scope.py's `kinds` gives, for each changed or untracked path, the kinds of its added and deleted
+lines: `comment` (a comment or blank line), `code`, `test`, `doc` or `config`. Over the task-owned
+paths, A is the union of `added`, D the union of `deleted`, and Changed is A ∪ D. Leave out a path
+that is excluded as a whole, and count a path with only some hunks excluded in full: counting too
+much only runs more steps. A task-owned path missing from `kinds`, or every task-owned path when
+the `kinds` field is missing, counts as added `code`.
+
+Steps 3–7 run when their row holds. Otherwise skip the step and record A and D for the final
+report:
+
+| Step | Runs when |
+|---|---|
+| 3. Simplification pass | `code` or `test` in Changed |
+| 4. Comment optimization | `comment`, `code` or `test` in A |
+| 5. Test optimization | `code` or `test` in Changed, and the project has a command that runs tests |
+| 6. Principles review | `code` in Changed |
+| 7. Defect review, closing pass included | `code`, `test`, `doc` or `config` in Changed |
+
+Step 4 runs on added `code` and `test` lines too, because a trailing comment such as
+`x = 1  # note` sits on a line classified as code.
+
+Steps 3–6 edit files, and their edits are task-owned. So before each of steps 4, 5, 6 and 7, run
+scope.py again with the same base and recompute A and D with the same excluded changes. The command
+is `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py --base <base>` for each rerun.
 
 ## 2. Static quality scan
 
@@ -82,8 +112,7 @@ Invoke `/simplify` and follow it completely. Target only the task-owned changes 
 plus the remaining static-scan findings, as focus context. Let it apply only verified,
 behavior-preserving improvements. Keep excluded changes out of its cleanup targets.
 
-Skip it, and record the reason for the final report, when the task-owned changes contain only
-documentation, comments, or configuration.
+Skip it when the step table says so.
 
 Run the relevant checks again after simplification. If simplification exposes a correctness issue,
 fix it as a defect within the intent rather than disguising a behavior change as cleanup; report it
@@ -91,7 +120,8 @@ instead when the fix needs a product or architecture decision.
 
 ## 4. Comment optimization
 
-Invoke `/flow:comment-optimize` and follow it completely, without `--dry-run` and without paths. Pass the
+Rerun scope.py first (step 1), and skip this step when the step table says so. Otherwise invoke
+`/flow:comment-optimize` and follow it completely, without `--dry-run` and without paths. Pass the
 base and excluded changes from step 1; its target is the comments added or changed in the task-owned
 changes after simplification. It stops on its own when there are none; record that for the final
 report.
@@ -112,9 +142,9 @@ step 1 so it does not derive them again, and the comment-replacing tests from st
 the task-owned changes after simplification and comment optimization. The tests it adds or edits
 are task-owned changes for the rest of this workflow.
 
-Skip it, and record the reason for the final report, when the task-owned changes contain no code a
-test can exercise (only documentation, comments, or configuration no test loads), or when the
-project has no command that runs tests.
+Rerun scope.py first (step 1), and skip this step when the step table says so; when the missing
+test command is the reason, record that instead of A and D. `/flow:test-essentials` may still skip
+itself, for example when the only `code` is a file no test can exercise; record its reason.
 
 A real bug it finds in the code under test is a defect: fix it within the intent as in step 3, or
 report it when the fix needs a product or architecture decision.
@@ -131,8 +161,7 @@ Limit it to the principles the earlier steps do not cover: `model-the-domain`,
 `subtract-before-you-add`, and `minimize-reader-load` (step 3 covers them) and
 `test-behavior-not-implementation` (step 5 covers it).
 
-Skip it, and record the reason for the final report, when the task-owned changes contain only
-documentation, comments, or configuration.
+Rerun scope.py first (step 1), and skip this step when the step table says so.
 
 The review itself is read-only. After it returns, verify each finding before editing:
 
@@ -146,9 +175,10 @@ Rerun the affected checks after applying fixes.
 
 ## 7. Defect review
 
-Invoke `/code-review` and follow it completely at level `high` (pass `high` as the skill argument; do
-not rely on the level reused from a previous invocation). Review the complete task-owned changes after
-simplification, comment optimization, test optimization, and the principles review, including the tests and fixes they added. Supply the intent and the base
+Rerun scope.py first (step 1), and skip this step, closing pass included, when the step table says
+so. Otherwise invoke `/code-review` and follow it completely at level `high` (pass `high` as the
+skill argument; do not rely on the level reused from a previous invocation). Review the complete
+task-owned changes after simplification, comment optimization, test optimization, and the principles review, including the tests and fixes they added. Supply the intent and the base
 as review criteria, and require findings to be attributable to the task-owned changes rather than
 excluded ones.
 
@@ -176,7 +206,8 @@ is unchanged. Run the strongest safe, relevant final checks available. If the st
 ran, run it again: simplification and review fixes can orphan exports or add duplication. Resolve
 new in-scope findings with the same verification, or report them.
 
-Report concisely:
+Report concisely. A step skipped by the step table names the A and D it was decided on, for
+example `A=[comment] D=[comment]; step 6 needs code`.
 
 - the base, intent source, and excluded changes;
 - static quality scan result: skipped with its reason, or findings resolved and remaining;
@@ -188,7 +219,7 @@ Report concisely:
   off-list tests flagged for the user to decide; critical gaps left over the caps;
 - principles review result: skipped with its reason, or the principles checked, findings applied,
   and findings retained with the principle and reason;
-- `/code-review` findings fixed;
+- defect review result: skipped with its reason, or the `/code-review` findings fixed;
 - every review item not applied, with evidence and reason;
 - validation commands and results, including skipped checks and residual risk;
 - confirmation that the changes remain uncommitted.

@@ -47,8 +47,8 @@ Resolve the inputs. A caller may pass them; otherwise derive them.
   `/flow:comment-optimize` wrote to replace a comment stating a behavior. They guard behavior the code already had, which the
   intent rarely names, so rule 5 does not apply to them. Rules 1–4 still do.
 
-Skip the skill, and say why, when the changes contain no code a test can exercise or the project has
-no command that runs tests.
+Skip the skill, and say why, when the changes contain neither code a test can exercise nor tests the
+task added or changed, or when the project has no command that runs tests.
 
 Write the **behavior list**: the behaviors the intent adds or changes, one line each, taken from the
 intent. Do not widen it from the diff; a branch the diff contains but the intent does not name is
