@@ -119,6 +119,12 @@ Twenty-four engineering principles that steer judgment while designing, implemen
 
 Adversarial review of code, a diff, a pull request, a document or a design. It picks at least three independent angles, launches one subagent per angle in parallel, verifies each finding against the target, and reports them by severity. Angles that could not be reviewed are reported apart from "no findings". It checks that the subagents left the repository clean, and it never applies fixes.
 
+### `/flow:review`
+
+Reviews a pull request the way a reader who did not write it would: someone else's pull request, or your own without the conversation that wrote it. Four subagents read the pull request body, its linked issues and the code at the pull request's commits, from fixed angles: intent fit (does the diff do what the body and issues say, and nothing else), correctness, design and maintainability, and tests. One more subagent checks every finding against the code. The report sorts the findings into must, should, nit, question and good point, each with file, line and evidence, and lists apart the findings the check refuted.
+
+The subagents get only the pull request, the issues and git commands, nothing from the conversation. The report says that the platform may still give them background the skill does not control. When the pull request's commits are not local, it fetches them into `FETCH_HEAD`. It drafts no review comments and posts nothing to GitHub. Unlike `/flow:redteam`, it also reports questions and good points; unlike `/flow:gate`, it judges the code, not whether the pull request can be merged.
+
 ### `/flow:test-essentials`
 
 A quick, single-pass test check for a change. It adds tests only for critical behaviors from a closed list (at most five), removes task-added tests that cannot fail, duplicate others, or pin implementation details, and flags task-added tests that guard nothing the intent asked for. One read-only subagent analyzes by reading; nothing is measured.
@@ -138,8 +144,8 @@ The mechanical steps run as scripts, so they give the same answer every time:
 | Script | Used by | Does |
 |---|---|---|
 | `scripts/scope.py` | principles, polish, test-essentials, test-optimize, comment-optimize | Finds the task's base (HEAD on the default branch, otherwise the merge-base with it) and the changed lines, and classifies each changed line as comment, code, test, doc or config. Reports a detached HEAD or an upstream other than the default branch and the branch's own origin copy, so the skill asks instead of guessing |
-| `scripts/branch_ids.py` | commit, pr, revise, gate, `stage.py` | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
-| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate, `stage.py` | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
+| `scripts/branch_ids.py` | commit, pr, revise, gate, review, `stage.py` | Reads the commit prefix and issue number from the branch name, and the issue the branch is for (`<type>/<number>-…` only) |
+| `scripts/issue_body.py` | issue, plan, build, pr, revise, gate, review, `stage.py` | Writes an issue or pull-request body from an API response byte for byte (with `--issue`, refusing a pull request where an issue is expected), reads its sections under English or Japanese headings, and picks the heading language from the repository's recent issues |
 | `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
 | `scripts/branch_sync.py` | gate, `stage.py` | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty |
 | `scripts/stage.py` | next, build, pr, revise | Finds the stage of the work and the next step for `/flow:next`, and the steps a skill still lacks (`--for build`, `pr` or `revise`), from local git state and the issue and pull requests fetched with `curl`. It lists the GitHub responses it needs, with their URLs, in one `need` list |
