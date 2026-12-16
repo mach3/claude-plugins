@@ -94,6 +94,34 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual((r["base"], r["base_source"]), (self.main_commit, "given"))
         self.assertIn("a.txt", self.files(r))
 
+    def test_given_head_compares_two_commits_only(self):
+        git(self.repo, "checkout", "-q", "-b", "feat/2-y")
+        git(self.repo, "mv", "old.txt", "renamed.txt")
+        git(self.repo, "rm", "-q", "gone.txt")
+        self.commit({"a.txt": "one\nTWO\nthree\n", "m.py": "# note\n"})
+        head_commit = git(self.repo, "rev-parse", "HEAD")
+        write(self.repo, "a.txt", "uncommitted\n")
+        git(self.repo, "rm", "-q", "m.py")
+        write(self.repo, "untracked.py", "x = 1\n")
+        r = self.scope("--base", self.main_commit, "--head", "HEAD")
+        files = self.files(r)
+        self.assertEqual(sorted(files), ["a.txt", "gone.txt", "m.py", "renamed.txt"])
+        self.assertEqual(files["a.txt"]["hunks"], [[2, 1]])
+        self.assertEqual(r["kinds"]["m.py"], {"added": ["comment"], "deleted": []})
+        self.assertEqual((files["renamed.txt"]["status"], files["renamed.txt"]["old_path"]),
+                         ("R", "old.txt"))
+        self.assertEqual(files["gone.txt"]["status"], "D")
+        self.assertEqual((r["untracked"], r["head_commit"], r["head"]),
+                         ([], head_commit, "feat/2-y"))
+        self.assertIsNone(self.scope()["head_commit"])
+
+    def test_misplaced_or_unknown_head(self):
+        for args in (["--head", "HEAD"], ["--head", "HEAD", "--base", "HEAD"]):
+            result = self.run_scope(*args)
+            self.assertEqual((result.returncode, result.stdout), (2, ""))
+        result = self.run_scope("--base", "HEAD", "--head", "no-such-rev")
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
     def test_warnings(self):
         git(self.repo, "checkout", "-q", "-b", "parent")
         git(self.repo, "checkout", "-q", "-b", "child", "--track", "parent")

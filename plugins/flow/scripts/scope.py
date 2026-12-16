@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Find the base of the current task and the lines it changed.
 
-usage: scope.py [--base REV]
+usage: scope.py [--base REV [--head REV]]
   Run inside the repository. Without --base, the base is HEAD on the default
   branch, and the merge-base of HEAD with origin/<default> on any other branch.
+  With --head, the changes are those between the base and that commit instead
+  of the working tree.
 
 Prints one JSON object:
   root            absolute path of the repository's top level
   default_branch  the branch origin/HEAD points to, or null
   head            the current branch, or null when HEAD is detached
+  head_commit     full commit id of --head, or null without it
   base            full commit id of the base
   base_source     "given", "head" or "merge-base"
   files           changes between the base and the working tree, staged ones
-                  included, one object each: path, status (git's letter),
+                  included (or --head), one object each: path, status (git's letter),
                   old_path (renames and copies), binary, and hunks, the changed
                   lines on the new side as [start, count]
-  untracked       untracked files that are not ignored
+  untracked       untracked files that are not ignored; [] with --head
   warnings        reasons the merge-base may not be the task's base:
                   "detached", "upstream_not_default" (an upstream other
                   than origin/<default> or the branch's own origin/<head>)
@@ -29,9 +32,9 @@ Prints one JSON object:
                   "deleted" for a deletion, otherwise under "added" (and,
                   for a rename, its old path's kind under "deleted").
 Paths are relative to root. On an error it prints a message to stderr, prints
-no JSON, and exits 1: outside a git repository, when --base REV is not a commit,
-without --base when origin/HEAD is not set, and when the merge-base cannot be
-computed.
+no JSON, and exits 1: outside a git repository, when --base or --head REV is
+not a commit, without --base when origin/HEAD is not set, and when the
+merge-base cannot be computed.
 """
 import json
 import os
@@ -240,7 +243,7 @@ def parse_diff(raw):
     return hunks, added, deleted
 
 
-def file_entry(root, base, status, path, old_path):
+def file_entry(root, revs, status, path, old_path):
     entry = {"path": path, "status": status, "binary": False, "hunks": []}
     added, deleted = set(), set()
     if old_path is not None:
@@ -250,7 +253,7 @@ def file_entry(root, base, status, path, old_path):
     else:
         paths = [literal(path)] + ([literal(old_path)] if old_path is not None else [])
         diff = git(root, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "-M",
-                   base, "--", *paths)
+                   *revs, "--", *paths)
         binary = is_binary(diff)
         entry["binary"] = binary
         if not binary:
@@ -280,9 +283,13 @@ def untracked_kinds(root, raw_path, path):
     return line_kinds(path, [decode(line) for line in content.splitlines()])
 
 
+def commit_id(root, rev):
+    return git_text(root, "rev-parse", "--verify", rev + "^{commit}")
+
+
 def resolve_base(root, given, head, default):
     if given is not None:
-        return git_text(root, "rev-parse", "--verify", given + "^{commit}"), "given"
+        return commit_id(root, given), "given"
     if default is None:
         raise ScopeError("origin/HEAD is not set, so the default branch is unknown; "
                          "pass --base or run `git remote set-head origin --auto`")
@@ -312,7 +319,7 @@ def default_branch(root):
     return origin_head[len("refs/remotes/origin/"):] if origin_head else None
 
 
-def scope(cwd, given=None):
+def scope(cwd, given=None, given_head=None):
     root = git_ok(cwd, "rev-parse", "--show-toplevel")
     if root is None:
         raise ScopeError("not inside a git repository")
@@ -320,10 +327,13 @@ def scope(cwd, given=None):
     default = default_branch(root)
 
     base, source = resolve_base(root, given, head, default)
-    changes = parse_name_status(git(root, "diff", "-z", "--name-status", "-M", base))
-    untracked = [(raw, decode(raw)) for raw in
-                 git(root, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0") if raw]
-    entries = [file_entry(root, base, *c) for c in changes]
+    head_commit = None if given_head is None else commit_id(root, given_head)
+    revs = [base] if head_commit is None else [base, head_commit]
+    changes = parse_name_status(git(root, "diff", "-z", "--name-status", "-M", *revs))
+    untracked = [] if head_commit is not None else [
+        (raw, decode(raw)) for raw in
+        git(root, "ls-files", "-z", "--others", "--exclude-standard").split(b"\0") if raw]
+    entries = [file_entry(root, revs, *c) for c in changes]
     path_kinds = [(entry["path"], added, deleted) for entry, added, deleted in entries]
     path_kinds += [(path, untracked_kinds(root, raw, path), set()) for raw, path in untracked]
     kinds = {}
@@ -335,6 +345,7 @@ def scope(cwd, given=None):
         "root": root,
         "default_branch": default,
         "head": head,
+        "head_commit": head_commit,
         "base": base,
         "base_source": source,
         "files": [entry for entry, _, _ in entries],
@@ -347,14 +358,16 @@ def scope(cwd, given=None):
 
 def main(argv):
     args = argv[1:]
-    given = None
+    given = given_head = None
     if args[:1] == ["--base"] and len(args) == 2:
         given = args[1]
+    elif args[:1] == ["--base"] and args[2:3] == ["--head"] and len(args) == 4:
+        given, given_head = args[1], args[3]
     elif args:
-        sys.stderr.write("usage: scope.py [--base REV]\n")
+        sys.stderr.write("usage: scope.py [--base REV [--head REV]]\n")
         return 2
     try:
-        result = scope(".", given)
+        result = scope(".", given, given_head)
     except ScopeError as e:
         sys.stderr.write("scope.py: %s\n" % e)
         return 1
