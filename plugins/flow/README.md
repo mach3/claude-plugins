@@ -27,7 +27,7 @@ They read issues written with either English headings (Summary, Changes, Complet
 
 #### `/flow:next`
 
-Reads, without changing anything, where the work stands: the branch, the linked issue and its plan, uncommitted changes, unpushed commits, and the branch's pull request. It reports the stage and the next step, with the reason in one line: a `/flow:` command, or a step you do by hand, such as pushing. Pass an issue number (`/flow:next 23`) when the branch name does not name the issue. For an open pull request it names `/flow:gate`, which judges checks, reviews and threads and gives the next step for each blocker. It never runs the next skill.
+Reads, without changing anything, where the work stands: the branch, the linked issue and its plan, uncommitted changes, unpushed commits, and the branch's pull request. It reports the stage and the next step, with the reason in one line: a `/flow:` command, or a step you do by hand, such as pushing. Pass an issue number (`/flow:next 23`) when the branch name does not name the issue. For an open pull request it names `/flow:gate`, which judges checks, reviews and threads and gives the next step for each must and want item. It never runs the next skill.
 
 #### Order checks
 
@@ -73,7 +73,7 @@ Collects the open review threads and comments, checks each against the code, and
 
 #### `/flow:gate`
 
-Judges, read-only, whether a pull request can be merged: GitHub's state (draft, conflicts, checks, reviews when the repository requires them, unresolved threads), and the pushed code against the linked issue's completion criteria, decisions and scope, checked by a subagent that did not write the code. It reports READY, READY WITH NOTES or BLOCKED, with the next step for each blocker.
+Judges, read-only, whether a pull request can be merged: GitHub's state (draft, conflicts, checks, reviews when the repository requires them, unresolved threads), and the pushed code against the linked issue's completion criteria, decisions and scope, checked by a subagent that did not write the code. It reports READY, FIX FIRST or BLOCKED, with the next step for each must and want item. After FIX FIRST, you merge once every want item is handled, running it again after a push or a body edit.
 
 ### `/flow:commit`
 

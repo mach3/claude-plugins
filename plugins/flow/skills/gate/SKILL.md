@@ -1,6 +1,6 @@
 ---
 name: gate
-description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, READY WITH NOTES, or BLOCKED with the next action for each blocker. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:pr or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
+description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, FIX FIRST, or BLOCKED with the next action for each must and want item. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:pr or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
 ---
 
@@ -52,7 +52,7 @@ Read the branch's issue first: `linked_issue` from
 
 Read each issue's body through files in the session's scratchpad, named by owner, repository and
 number, since two repositories can have the same issue number. When `extract` exits 3, the number
-is a pull request, not an issue: drop it and record a note. When `curl` or `extract` fails
+is a pull request, not an issue: drop it and record a nit. When `curl` or `extract` fails
 otherwise (for example no access to another repository, or a number that does not exist), drop
 the issue and record it as unverified, whether it is closing or referenced, since a referenced
 issue's decisions and Out of scope can block too:
@@ -67,7 +67,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py read <issue-body.md>
 When `closingIssuesReferences` and the body name no issue at all and `linked_issue` is set, read it
 the same way, as a referenced issue: it is the linked issue. When they name issues that were all
 dropped, there is no linked issue; do not read `linked_issue` in their place. When `linked_issue` is
-set and is not among the issues `closingIssuesReferences` and the body name, record it as a note.
+set and is not among the issues `closingIssuesReferences` and the body name, record it as a nit.
 
 From each linked issue, use its Completion criteria, Out of scope, and the managed `<!-- implementation-plan:start -->`
 block with its Decisions (under English or Japanese headings: 完了条件, 対象外, 確定した判断). When
@@ -83,9 +83,9 @@ branch, skip the local comparison and say so.
 
 These checks are mechanical. Apply them exactly.
 
-- **Draft** — `isDraft: true` is a blocker.
-- **Conflicts** — `mergeStateStatus: DIRTY` (or `mergeable: CONFLICTING`) is a blocker.
-- **Behind base** — `mergeStateStatus: BEHIND` is a blocker: the base requires the branch to be up
+- **Draft** — `isDraft: true` is a must item.
+- **Conflicts** — `mergeStateStatus: DIRTY` (or `mergeable: CONFLICTING`) is a must item.
+- **Behind base** — `mergeStateStatus: BEHIND` is a must item: the base requires the branch to be up
   to date.
 - **Checks** — run `gh pr checks <number> --required --json name,state,bucket,workflow` and
   `gh pr checks <number> --json name,state,bucket,workflow`, as two separate Bash calls with no
@@ -94,24 +94,24 @@ These checks are mechanical. Apply them exactly.
   reported` means no check is required; one that says `no checks reported` (either call) means the
   pull request has no checks, and there is nothing to report. Any other output without JSON (an
   authentication, network or API error) leaves the checks unverified. A required check in bucket
-  `fail` or `cancel` is a blocker; `pending` is a blocker until it finishes; `pass` and `skipping`
-  do not block. A check in the second list that is not in the first (same `name` and `workflow`) is
-  a note when its bucket is `fail` or `cancel`, and is not reported otherwise. `gh pr checks` keeps only
-  the newest run of each check, so a re-run that passed replaces the run that failed; never judge
-  checks from `statusCheckRollup`.
+  `fail` or `cancel` is a must item; `pending` is a must item until it finishes; `pass` and
+  `skipping` do not block. A check in the second list that is not in the first (same `name` and
+  `workflow`) is a want item when its bucket is `fail` or `cancel`, and is not reported otherwise.
+  `gh pr checks` keeps only the newest run of each check, so a re-run that passed replaces the run
+  that failed; never judge checks from `statusCheckRollup`.
 - **Reviews** — only when `reviewDecision` is set. An empty or null decision (`gh pr view` prints
   `""`) means the repository does not require reviews (common for solo projects): skip this check
   and say so in the report.
-  Otherwise, `CHANGES_REQUESTED` or `REVIEW_REQUIRED` is a blocker. With `APPROVED`, compare the
+  Otherwise, `CHANGES_REQUESTED` or `REVIEW_REQUIRED` is a must item. With `APPROVED`, compare the
   commit of the latest approving review (`reviews[].commit.oid`) with `headRefOid`; a difference
-  means commits were pushed after approval, which is a blocker until re-reviewed.
+  means commits were pushed after approval, which is a must item until re-reviewed.
 - **Threads** — fetch review threads with
   `gh api graphql --paginate -f owner=<owner> -f repo=<repo> -F number=<number> -F query=@${CLAUDE_PLUGIN_ROOT}/queries/review_threads.graphql`
   and count those with `isResolved: false`, marking outdated ones. When reviews are
-  required, any unresolved thread is a blocker; otherwise list them as notes. List them by link and
-  gist only; judging their content is `/flow:revise`'s job.
-- **Other** — `mergeStateStatus: BLOCKED` with no blocker above to explain it is a blocker from a
-  rule this skill cannot see (for example a ruleset); report it as such.
+  required, any unresolved thread is a must item; otherwise list them as want items. List them by
+  link and gist only; judging their content is `/flow:revise`'s job.
+- **Other** — `mergeStateStatus: BLOCKED` with no must item above to explain it is a must item from
+  a rule this skill cannot see (for example a ruleset); report it as such.
 
 ## 3. Layer 2: the code against the issue
 
@@ -161,15 +161,22 @@ evidence before using it. Drop items whose evidence does not hold.
 
 Run the project's tests and static checks only when CI does not already run them for this pull
 request, and only when local `HEAD` equals `headRefOid` with a clean working tree. Otherwise skip and
-state why. A failure is a blocker.
+state why. A failure is a must item.
 
 ## 5. Verdict
 
-Assign the verdict with these criteria. Do not reinterpret them per run.
+Sort every finding into one level and assign the verdict with these definitions and criteria. Do
+not reinterpret them per run. Each level is defined by what the user does about it:
 
-**BLOCKED** when any of these holds:
+- **must** — merging would be wrong or is impossible. Do not merge until it is fixed.
+- **want** — merging is possible, but there is a cheap fix or a check a person must make. Every
+  want item carries a next action. By default the user handles all of them; skipping one is the
+  user's explicit choice.
+- **nits** — only to be known. No action.
 
-- a layer 1 blocker;
+**must** items:
+
+- a layer 1 must item;
 - a completion criterion of a closing issue is `not met` (merging would close an unfinished
   issue);
 - a recorded decision is `violated`;
@@ -178,31 +185,54 @@ Assign the verdict with these criteria. Do not reinterpret them per run.
 - an item needed for the verdict is unverified (`UNKNOWN` merge state, checks, a closing or
   referenced issue that could not be read, layer 2 not run).
 
-**READY WITH NOTES** when nothing blocks but any of these holds:
+**want** items:
 
-- failing non-required checks, or unresolved threads in a repository that does not require reviews;
-- a completion criterion `not met` for an issue that is not closing, or any criterion
-  `not verifiable statically`;
 - an inaccurate body statement, including the closing keywords and `Refs #N`;
-- a linked-issue note from step 1: a branch name that names an issue other than the ones
-  `closingIssuesReferences` and the body name, or a number that is a pull request;
-- out-of-scope changes the body mentions;
+- unpushed commits on the local branch;
+- uncommitted changes on the local branch;
+- unresolved threads in a repository that does not require reviews;
+- a completion criterion of a closing issue is `not verifiable statically`;
+- failing non-required checks;
 - items the body's `Review Points` leaves for the reviewer, such as unresolved self-review findings
-  or candidate test removals;
-- unpushed commits or uncommitted changes on the local branch.
+  or candidate test removals.
 
-**READY** otherwise.
+**nits**:
+
+- out-of-scope changes the body mentions;
+- a completion criterion `not met` or `not verifiable statically` for an issue that is not closing;
+- a linked-issue nit from step 1: a branch name that names an issue other than the ones
+  `closingIssuesReferences` and the body name, or a number that is a pull request.
+
+The verdict:
+
+- **BLOCKED** when there is any must item;
+- **FIX FIRST** when there is no must item and any want item. The user may merge once every want
+  item is handled or explicitly skipped. When handling one changes the pull request (a push or a
+  body edit), run `/flow:gate` again before merging. A check that a person made leaves nothing this
+  skill can see, so a rerun still lists it; the user, not this skill, decides that it is handled;
+- **READY** otherwise, with nits at most.
 
 ## 6. Report
 
-Lead with the verdict. Then list each blocker with its evidence and the next action:
+Lead with the verdict. Then list each must item with its evidence and the next action:
 
 - code or tests need fixing, or review threads need triage → `/flow:revise`;
-- the body is inaccurate → `/flow:revise` (step 5) or a manual edit;
+- an out-of-scope change the body does not mention → `/flow:revise` to remove it, or mention it in
+  the body (`/flow:revise` step 5 or a manual edit);
 - conflicts or behind base → the user rebases or merges the base;
 - commits after approval, or review missing → the user requests a review;
-- checks pending → wait and run `/flow:gate` again;
-- unpushed commits → the user pushes.
+- checks pending → wait and run `/flow:gate` again.
 
-Then list the notes, the checks skipped with their reason (reviews not required, layer 3 covered by
-CI, local branch differs), and confirm that nothing was changed.
+Then list each want item with its evidence and the next action:
+
+- the body is inaccurate → `/flow:revise` (step 5) or a manual edit;
+- unpushed commits → the user pushes;
+- uncommitted changes → the user commits and pushes them if they belong to this pull request, or
+  confirms that they do not;
+- unresolved threads in a repository that does not require reviews → `/flow:revise` to triage;
+- a closing issue's criterion `not verifiable statically` → a person verifies it before merging;
+- failing non-required checks → check whether the pull request causes the failure;
+- items `Review Points` leaves for the reviewer → the reviewer decides each item.
+
+Then list the nits with their evidence, the checks skipped with their reason (reviews not required,
+layer 3 covered by CI, local branch differs), and confirm that nothing was changed.
