@@ -217,8 +217,8 @@ The verdict:
 Lead with the verdict. Then list each must item with its evidence and the next action:
 
 - code or tests need fixing, or review threads need triage → `/flow:revise`;
-- an out-of-scope change the body does not mention → the user removes the change, or mentions it
-  in the body;
+- an out-of-scope change the body does not mention → `/flow:revise` to remove it, or mention it in
+  the body (`/flow:revise` step 5 or a manual edit);
 - conflicts or behind base → the user rebases or merges the base;
 - commits after approval, or review missing → the user requests a review;
 - checks pending → wait and run `/flow:gate` again.
