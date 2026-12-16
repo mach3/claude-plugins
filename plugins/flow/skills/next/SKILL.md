@@ -66,5 +66,6 @@ Add these where they apply:
   `/flow:next <number>`.
 - `uncommitted`: untracked files count as changes too. `/flow:build` already ran `/flow:polish`;
   for work done by hand, run `/flow:polish` before committing.
-- `pr_open`: `/flow:gate` judges the pull request and names the next step for each blocker; the
-  user merges once it says READY.
+- `pr_open`: `/flow:gate` judges the pull request and names the next step for each must and want
+  item; the user merges once it says READY, or once every want item of a FIX FIRST is handled
+  (running `/flow:gate` again after a push or a body edit).
