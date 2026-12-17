@@ -19,7 +19,7 @@ Creates a worktree for the work, moves the session into it, and runs `/worktree:
 
 The name comes from the argument (`/worktree:init fix-login`), otherwise from the task in the conversation with its issue or PR number (`29-worktree-init`), otherwise Claude Code picks one. It is normalized to lowercase ASCII letters, digits, `.`, `_` and `-`. If a worktree of that name, or a leftover `worktree-<name>` branch, already exists, it uses `<name>-2`, `<name>-3` and so on instead: Claude Code would otherwise resume the old worktree, or reset the leftover branch and lose its unmerged commits.
 
-When the session is already in a worktree session Claude Code started (`--worktree` or an earlier `EnterWorktree`), it stops and asks you to leave that worktree first. It never creates a worktree with `git worktree add`, enters one by path, or removes one.
+From a linked worktree made outside Claude Code (for example with `git worktree add`), it still creates the new worktree under the main checkout's `.claude/worktrees/`, branched from `worktree.baseRef` rather than from the branch you are on, and leaves the worktree you started in as it is. When the session is already in a worktree session Claude Code started (`--worktree` or an earlier `EnterWorktree`), it stops and asks you to leave that worktree first. It never creates a worktree with `git worktree add`, enters one by path, or removes one.
 
 ### `/worktree:setup`
 
