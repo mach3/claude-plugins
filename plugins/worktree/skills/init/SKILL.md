@@ -8,7 +8,7 @@ allowed-tools: EnterWorktree Bash(git worktree list:*) Bash(git branch --list -i
 
 Create a worktree for the work, move the session into it, and prepare it. Running this skill is the user's explicit request to work in a new worktree.
 
-The worktree is created only with Claude Code's `EnterWorktree` tool, given a `name`. That way Claude Code owns it: it lives under `.claude/worktrees/` on a new branch from the `worktree.baseRef` setting, `.worktreeinclude` is applied, and leaving it (with `ExitWorktree` or at the end of the session) offers to keep or remove it.
+The worktree is created only with Claude Code's `EnterWorktree` tool, given a `name`. That way Claude Code owns it: it lives under `.claude/worktrees/` on a new branch from the `worktree.baseRef` setting, `.worktreeinclude` is applied, and Claude Code cleans it up when the session leaves it.
 
 ## 1. Name
 
@@ -35,7 +35,7 @@ git worktree list --porcelain
 git branch --list -i worktree-<name>
 ```
 
-If either command fails, report its error and stop; do not read an error message as a collision. Otherwise the name is in use when a `worktree` line of the first ends with `/.claude/worktrees/<name>`, compared without regard to case (the file system and git's branch refs may not tell case apart), or the second prints a branch. Then try `<name>-2`, `<name>-3` and so on (shortening `<name>` so the whole stays within 64 characters) until one is free on both counts, and use it. Skip this step when there is no name.
+If either command fails, report its error and stop; do not read an error message as a collision. Otherwise the name is in use when a `worktree` line of the first ends with `/.claude/worktrees/<name>`, compared without regard to case (the file system and git's branch refs may not tell case apart), or the second prints a branch. Then try `<name>-2`, `<name>-3` and so on (shortening `<name>` so the whole stays within 64 characters) until one is free on both counts, and use it. For each candidate, run `git branch --list -i` again; the `git worktree list` output from the first check can be reused. Skip this step when there is no name.
 
 ## 3. Create and enter
 
@@ -51,7 +51,7 @@ Invoke `/worktree:setup` and follow it completely. It runs in the new worktree, 
 
 ## 5. Report
 
-Report the worktree's path and branch, the name you started from when step 2 moved to another one, setup's report, and that leaving the worktree offers to keep or remove it.
+Report the worktree's path and branch, the name you started from when step 2 moved to another one, setup's report, and how leaving works: asking Claude to exit the worktree keeps or removes it as the user chooses; ending the session removes it without asking when it holds no work (no changed or untracked files and no new commits; gitignored files, such as the ones setup copied, do not count) and the session is unnamed, and asks otherwise.
 
 ## Never
 
