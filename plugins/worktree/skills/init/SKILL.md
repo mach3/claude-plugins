@@ -55,7 +55,7 @@ Report the worktree's path and branch, the name you started from when step 2 mov
 
 ## Never
 
-- Create a worktree any other way than `EnterWorktree` with `name` (no `git worktree add`, no `path`)
+- Create a worktree any other way than `EnterWorktree` (no `git worktree add`, no `path`)
 - Pass `EnterWorktree` a name that step 2 found in use
 - Call `ExitWorktree`
 - Copy files or run setup commands outside `/worktree:setup`
