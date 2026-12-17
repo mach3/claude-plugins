@@ -13,6 +13,14 @@ Requires `git` (2.36 or later) and Python 3.9 or later (standard library only).
 
 ## Skills
 
+### `/worktree:init`
+
+Creates a worktree for the work, moves the session into it, and runs `/worktree:setup` there. The worktree is made by Claude Code's built-in mechanism (the `EnterWorktree` tool), so it lives under `.claude/worktrees/` on a new branch from the `worktree.baseRef` setting, `.worktreeinclude` is applied, and Claude Code's own exit and cleanup work as usual: leaving the worktree, or ending the session in it, offers to keep or remove it.
+
+The name comes from the argument (`/worktree:init fix-login`), otherwise from the task in the conversation with its issue or PR number (`29-worktree-init`), otherwise Claude Code picks one. It is normalized to lowercase ASCII letters, digits, `.`, `_` and `-`.
+
+When the session is already in a worktree session Claude Code started (`--worktree` or an earlier `EnterWorktree`), it stops and asks you to leave that worktree first. It never creates a worktree with `git worktree add`, enters one by path, or removes one.
+
 ### `/worktree:setup`
 
 Prepares the worktree you are in. A new worktree has none of the main checkout's ignored files, so `.env` and local settings are missing, and dependencies are not installed. Claude Code's `.worktreeinclude` covers only worktrees Claude Code creates, at creation time, from a list in each repository. This skill works in any linked worktree, needs no list, and can be run again later to sync.
