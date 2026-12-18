@@ -26,9 +26,11 @@ From a linked worktree made outside Claude Code (for example with `git worktree 
 Prepares the worktree you are in. A new worktree has none of the main checkout's ignored files, so `.env` and local settings are missing, and dependencies are not installed. Claude Code's `.worktreeinclude` covers only worktrees Claude Code creates, at creation time, from a list in each repository. This skill works in any linked worktree, needs no list, and can be run again later to sync.
 
 1. Lists the main checkout's files that this worktree ignores, leaving out dependency, build and cache directories, nested repositories, and large directories
-2. Proposes the ones the work needs (environment files, local settings, credentials), and copies them after you approve the list
+2. Copies the ones the work needs that are absent here (environment files, local settings, credentials) without asking, since that overwrites nothing, and lists afterwards what it copied and what it left out and why; you can ask it to copy any file it left out
 3. For a file that already exists here with different content, shows which keys or how many lines differ and which side is newer, and replaces it only if you choose to, after backing up the old copy
 4. Proposes setup commands for the worktree root from its lockfiles (`pnpm`, `npm`, `yarn`, `bun`, `uv`, `poetry`, `pipenv`, `bundle`, `composer`), `.gitmodules`, `.envrc`, `mise.toml` and the project's README, CLAUDE.md and CONTRIBUTING, and runs them one at a time after you approve them
+
+The report of what was copied, the choice for each differing file and the commands to approve come in one message, so one reply settles them. When there is nothing to choose or approve, that message is the report and it does not wait.
 
 It never shows the values in the files it copies, never copies a file this worktree does not ignore (a copy could be committed), and never deletes anything. When the repository's main worktree is bare, it asks which worktree to copy from.
 
