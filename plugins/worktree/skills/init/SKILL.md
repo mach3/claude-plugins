@@ -47,7 +47,7 @@ If the result says an existing worktree was resumed, say so plainly in the repor
 
 ## 4. Setup
 
-Invoke `/worktree:setup` and follow it completely. It runs in the new worktree, since the session has moved there, and asks before it copies or runs anything.
+Invoke `/worktree:setup` and follow it completely. It runs in the new worktree, since the session has moved there, copies the new ignored files the work needs, and asks before it replaces a file or runs anything.
 
 ## 5. Report
 
