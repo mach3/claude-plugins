@@ -41,7 +41,8 @@ class SkillDocsTest(unittest.TestCase):
                 rel = (path.replace("${CLAUDE_SKILL_DIR}", skill)
                        .replace("${CLAUDE_PLUGIN_ROOT}/", ""))
                 with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), script=path):
-                    self.assertEqual(path in allowed, bool(SCRIPT_PATH.match(rel)))
+                    self.assertEqual("Bash(python3 %s:*)" % path in allowed,
+                                     bool(SCRIPT_PATH.match(rel)))
 
     def test_script_calls_are_plain_commands(self):
         for doc in glob.glob(os.path.join(SKILLS, "*", "SKILL.md")):
