@@ -44,7 +44,9 @@ class AllowScriptsTest(unittest.TestCase):
             "not a plugin script": ["python3 %s" % script("tests", "helpers.py"),
                                   "python3 %s" % script("hooks", "allow_scripts.py"),
                                   "python3 %s" % script("skills", "setup", "scripts", "missing.py"),
-                                  "python3 %s/../x/scripts/worktree_files.py" % PLUGIN_ROOT],
+                                  "python3 %s/../x/scripts/worktree_files.py" % PLUGIN_ROOT,
+                                  "python3 %s /tmp/wt work"
+                                  % script("skills", "exit", "bin", "worktree_remove.py")],
             "unbalanced quote": ["python3 %s 'x" % FILES],
         }
         for kind, commands in cases.items():

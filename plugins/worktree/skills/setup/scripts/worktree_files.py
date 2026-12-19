@@ -54,6 +54,10 @@ import tempfile
 import time
 import unicodedata
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+
+import worktree_list  # noqa: E402
+
 SKIP_DIRS = frozenset({
     "node_modules", "bower_components", ".venv", "venv", "__pycache__", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", ".tox", ".nox", "dist", "build", "out", "target", "coverage",
@@ -107,17 +111,7 @@ class Context:
         r = git(self.worktree, "worktree", "list", "--porcelain", "-z")
         if r.returncode != 0:
             raise SetupError("git worktree list failed: %s" % r.stderr.decode().strip())
-        entries, current = [], {}
-        for field in r.stdout.decode("utf-8", "surrogateescape").split("\0"):
-            if not field:
-                if current:
-                    entries.append(current)
-                current = {}
-                continue
-            key, _, value = field.partition(" ")
-            current[key] = value
-        if current:
-            entries.append(current)
+        entries = worktree_list.parse(r.stdout.decode("utf-8", "surrogateescape"))
         checkouts = [e["worktree"] for e in entries if "bare" not in e]
         others = [p for p in checkouts if os.path.realpath(p) != self.worktree]
         if source_arg is not None:
