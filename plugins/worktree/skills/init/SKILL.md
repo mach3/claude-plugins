@@ -1,6 +1,6 @@
 ---
 name: init
-description: Create a new git worktree with Claude Code's built-in worktree mechanism (EnterWorktree), move the session into it, and then prepare it with /worktree:setup. Names the worktree from the argument or the task at hand. Use when the user says "/worktree:init", "create a worktree", "start this work in a new worktree" or "work in a worktree"; do not use to prepare the current worktree (use /worktree:setup), to enter an existing worktree, or to leave or remove one.
+description: Create a new git worktree with Claude Code's built-in worktree mechanism (EnterWorktree), move the session into it, and then prepare it with /worktree:setup. Names the worktree from the argument or the task at hand. Use when the user says "/worktree:init", "create a worktree", "start this work in a new worktree" or "work in a worktree"; do not use to prepare the current worktree (use /worktree:setup), to enter an existing worktree (use /worktree:enter), or to leave or remove one (use /worktree:leave or /worktree:exit).
 allowed-tools: EnterWorktree Bash(git worktree list:*) Bash(git branch --list -i:*)
 ---
 
