@@ -102,7 +102,7 @@ Rules:
 - Record final decisions, not the path to them, unless a reversal itself is useful to the reviewer.
 - List every unresolved item from the `/flow:polish` report in `Review Points`, so reviewers and `/flow:gate` can see it. When the report is not in this session, do not reconstruct it.
 - Keep decisions out of `Review Points`: what the user has decided, scope exclusions included, goes in `Design Decisions`. `/flow:gate` lists every `Review Points` item as one the reviewer still has to decide.
-- Use the language of the repository's existing pull requests; default to the user's language.
+- Use the language of the repository's existing pull requests; default to the user's language. In Japanese, head the verification section `検証方法`, one of the headings `/flow:gate` reads records under.
 
 ## 4. Present for approval
 
