@@ -67,6 +67,7 @@ Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied
 | `skills/setup/scripts/worktree_files.py` | `scan` lists the candidates with their status (`new`, `same`, `differs`, `blocked`), a masked summary of each difference, and what it skipped and why. `copy` creates new files exclusively, and replaces a differing file only with `--overwrite` and the content hash shown to you, after a backup into the worktree's git directory; the new contents are staged there too, never in the working tree |
 | `skills/setup/scripts/setup_steps.py` | Lists the setup commands the files at the worktree root call for |
 | `skills/exit/scripts/worktree_check.py` | Read-only: the current worktree's path and branch, its uncommitted and untracked files, and its initialised submodules; refuses the main worktree and a detached HEAD |
+| `scripts/worktree_list.py` | Not run on its own: the parser of `git worktree list --porcelain -z` that `worktree_files.py` and `worktree_check.py` share |
 | `skills/exit/bin/worktree_remove.py` | From outside the worktree: refuses when it is dirty or its branch has unmerged commits, otherwise runs `git worktree remove` and `git branch -d`, never forced |
 
 The setup scripts and `worktree_check.py` run git only in the current worktree: the main checkout is read as plain files, and the worktree's own ignore rules decide what counts as ignored. Claude Code's worktree-isolated sessions refuse git commands that run outside their worktree.

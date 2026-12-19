@@ -20,6 +20,10 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts"))
+
+import worktree_list  # noqa: E402
+
 
 class ExitError(Exception):
     pass
@@ -40,17 +44,7 @@ def git(cwd, *args):
 
 
 def worktrees(cwd):
-    """The entries of `git worktree list --porcelain -z`, main worktree first, as dicts."""
-    entries, current = [], {}
-    for field in git(cwd, "worktree", "list", "--porcelain", "-z").split("\0"):
-        if not field:
-            if current:
-                entries.append(current)
-            current = {}
-            continue
-        key, _, value = field.partition(" ")
-        current[key] = value
-    return entries
+    return worktree_list.parse(git(cwd, "worktree", "list", "--porcelain", "-z"))
 
 
 def linked_entry(entries, path):
