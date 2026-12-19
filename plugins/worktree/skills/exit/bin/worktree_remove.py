@@ -12,9 +12,10 @@ usage:
       files, or when BRANCH has commits its reference lacks. The reference is
       what `git branch -d` checks: BRANCH's upstream when that ref exists,
       otherwise HEAD of the current directory.
-      Otherwise runs `git worktree remove PATH`, then `git branch -d BRANCH`, and
-      prints {worktree, branch, reference, removed_worktree, deleted_branch, errors}.
-      Exits 1 when errors is not empty. Never forces either command.
+      Otherwise runs `git worktree remove PATH`, then `git branch -d BRANCH` when
+      that succeeded, and prints {worktree, branch, reference, errors}. Each error
+      starts with the git command that failed. Exits 1 when errors is not empty.
+      Never forces either command.
 """
 import json
 import os
@@ -48,21 +49,18 @@ def remove(cwd, path, branch):
     if unmerged:
         raise ExitError("%s has commits that %s does not:\n%s"
                         % (branch, ref, "\n".join(unmerged)))
-    out = {"worktree": worktree, "branch": branch, "reference": ref,
-           "removed_worktree": False, "deleted_branch": False, "errors": []}
-    for flag, args in (("removed_worktree", ("worktree", "remove", worktree)),
-                       ("deleted_branch", ("branch", "-d", branch))):
-        ok, _, err = try_git(cwd, *args)
-        if not ok:
-            out["errors"].append("git %s: %s" % (" ".join(args[:2]), err))
-            # git unregisters the worktree even when deleting its files fails partway.
-            if flag == "removed_worktree" and all(
-                    os.path.realpath(e["worktree"]) != worktree for e in worktrees(cwd)):
-                out["errors"].append(
-                    "%s is no longer a registered worktree, but files remain there; delete the "
-                    "directory, then run git branch -d %s" % (worktree, branch))
-            break
-        out[flag] = True
+    out = {"worktree": worktree, "branch": branch, "reference": ref, "errors": []}
+    ok, _, err = try_git(cwd, "worktree", "remove", worktree)
+    if not ok:
+        # git unregisters the worktree even when deleting its files fails partway.
+        if all(os.path.realpath(e["worktree"]) != worktree for e in worktrees(cwd)):
+            err += ("; %s is no longer a registered worktree, but files remain there"
+                    % worktree)
+        out["errors"].append("git worktree remove: %s" % err)
+        return out
+    ok, _, err = try_git(cwd, "branch", "-d", branch)
+    if not ok:
+        out["errors"].append("git branch -d: %s" % err)
     return out
 
 

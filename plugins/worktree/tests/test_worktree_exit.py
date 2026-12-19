@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -85,8 +86,8 @@ class RemoveTest(ExitTest):
         git(self.main, "merge", "-q", "work")
         write(os.path.join(self.wt, ".env"), "A=1\n")
         out = self.removed()
-        self.assertEqual((out["reference"], out["removed_worktree"], out["deleted_branch"],
-                          out["errors"]), ("HEAD", True, True, []))
+        self.assertEqual(out, {"worktree": self.wt, "branch": "work", "reference": "HEAD",
+                               "errors": []})
         self.assert_removed()
 
     def test_refuses_a_dirty_worktree_even_when_status_hides_untracked_files(self):
@@ -128,6 +129,17 @@ class RemoveTest(ExitTest):
         self.assertEqual(r.returncode, 1)
         self.assertIn("no longer a registered worktree", r.stdout)
         self.assertIn("work", self.branches())
+
+    def test_reports_a_partial_removal_as_one_git_worktree_remove_error(self):
+        self.commit("d/f.txt")
+        git(self.main, "merge", "-q", "work")
+        locked_dir = os.path.join(self.wt, "d")
+        os.chmod(locked_dir, 0o555)
+        self.addCleanup(os.chmod, locked_dir, 0o755)
+        errors = json.loads(self.remove().stdout)["errors"]
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith("git worktree remove: "))
+        self.assertIn("no longer a registered worktree", errors[0])
 
     def test_leaves_a_locked_worktree(self):
         git(self.main, "worktree", "lock", self.wt)

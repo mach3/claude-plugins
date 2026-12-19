@@ -34,17 +34,17 @@ From the directory the session returned to, with `worktree` and `branch` from st
 python3 ${CLAUDE_SKILL_DIR}/bin/worktree_remove.py <worktree> <branch>
 ```
 
-It asks the user for permission: it is kept outside the plugin's hook on purpose. It refuses and removes nothing when the worktree is dirty or the branch has commits that `git branch -d` would refuse to lose; its message names them and the reference it checked. Otherwise it runs `git worktree remove`, then `git branch -d`, and prints what it removed.
+It asks the user for permission: it is kept outside the plugin's hook on purpose. It refuses and removes nothing when the worktree is dirty or the branch has commits that `git branch -d` would refuse to lose; its message names them and the reference it checked. Otherwise it runs `git worktree remove`, then `git branch -d` when that succeeded, and prints the `reference` it checked and `errors`. Each error starts with the git command that failed; with no errors, both the worktree and the branch are gone.
 
-When it refuses, the user declines the prompt, or `errors` is not empty, report what is left and why, and say:
+When the `git worktree remove` error says the worktree is no longer registered, git stopped partway through deleting it: `/worktree:enter` cannot find it any more. Name the directory and ask the user to delete it and then to run `git branch -d <branch>`; do neither yourself.
+
+When it refuses, the user declines the prompt, or any other error starts with `git worktree remove`, report what is left and why, and say:
 
 - the session is now in the directory it returned to;
 - the worktree and its branch are kept, and are no longer removed when the session ends;
 - to finish, fix the cause (for example pull the main checkout so it has the merged commits, or push the branch), then run `/worktree:enter <name>` and `/worktree:exit` again.
 
-When `errors` says the worktree is no longer registered but files remain, git stopped partway through deleting it: `/worktree:enter` cannot find it any more. Name the directory and ask the user to delete it, then run `git branch -d <branch>`; do not delete it yourself.
-
-When the worktree was removed but `git branch -d` failed, name the branch that is left and the command that deletes it, `git branch -d <branch>`; running `/worktree:exit` again cannot, since the session is no longer in a worktree.
+When the error starts with `git branch -d`, the worktree was removed but its branch was not: name the branch that is left and the command that deletes it, `git branch -d <branch>`; running `/worktree:exit` again cannot, since the session is no longer in a worktree.
 
 When a failure looks like a sandbox denial (`EPERM`, `operation not permitted`), give the user the same command to run themselves with `! `.
 
