@@ -175,7 +175,10 @@ the pull request is opened, and `/flow:revise` for a check made after; they foll
   - Run by: <who ran it: the user, or the agent and how it started the session>
   - Commit: <SHA the check ran on, at least 7 characters>
   - Checked: <what was run, and what was observed>
+  - Carried: <later SHA, at least 7 characters> — <why the commits after `Commit` do not affect the check>
 ```
+
+`Run by`, `Commit` and `Checked` are required; `Carried` is present only on a carried record.
 
 - **Where**: in the body's verification section, the one headed `Verification`, `検証方法` or `検証`,
   or, in a body filled from the repository's pull request template, the template's section for
@@ -189,8 +192,10 @@ the pull request is opened, and `/flow:revise` for a check made after; they foll
   an item's first line.
 - **Run by**: a check the agent ran, such as in a child session, counts; say so here.
 - **Commit**: as the user or the conversation states it; when neither does, ask, and never guess.
-  It may be a later commit than the one the check ran on when the user judges that the commits
-  between do not affect the check.
+  It stays the commit the check ran on, even when the record is carried.
+- **Carried**: only on a record the user carries to a later commit, judging that the commits after
+  `Commit` do not affect the check; the reason is the user's, and this skill does not judge it.
+  Carrying it again replaces the line, with a reason that covers every commit after `Commit`.
 - **Checked**: names both what was run and what was observed. `OK`, `verified` or `checked by hand`
   alone is not a record.
 - **Not verified**: a criterion with no live check is a plain bullet, not an unchecked box, so
@@ -200,9 +205,12 @@ the pull request is opened, and `/flow:revise` for a check made after; they foll
 - Tests and static checks are not live checks and are not written as records.
 
 A record is **unusable** when it breaks a rule of this section, such as a quote that matches no
-criterion, a missing sub-item or a bare `Checked`. Otherwise it is **stale** when `headRefOid` does
-not start with its `Commit`, compared without regard to case, and **current** when it does. Only a
-current record counts, and only for a closing issue's `not verifiable statically` criterion;
+criterion, a missing `Run by`, `Commit` or `Checked`, a bare `Checked`, or a `Carried` line
+without a reason. Its **effective commit** is the SHA in `Carried` when the record has one, and
+`Commit` otherwise. A usable record is **current** when `headRefOid` starts with its effective
+commit, compared without regard to case, and, for a carried record, some `oid` in the pull
+request's `commits` starts with its `Commit`, since the reason covers only commits after that one.
+Otherwise it is **stale**. Only a current record counts, and only for a closing issue's `not verifiable statically` criterion;
 anywhere else a record changes nothing.
 
 ## 4. Layer 3: local checks
@@ -285,14 +293,15 @@ Then list each want item with its evidence and the next action:
   with `/flow:revise`. When its record is unusable, give the reason, so the record is fixed instead
   of the check repeated. When the record is stale and no `oid` in the pull request's `commits`
   starts with its `Commit`, compared without regard to case, the history was rewritten: say to
-  re-run the check. Otherwise list the `commits` after that one and say to
-  re-run the check, or to update `Commit` with `/flow:revise` when the user judges that those
-  commits do not affect it;
+  re-run the check. Otherwise list the `commits` after its `Commit`, marking those after its
+  `Carried` SHA as new, and say to re-run the check, or to carry the record with `/flow:revise`
+  when the user judges that none of the listed commits affects it;
 - failing non-required checks → check whether the pull request causes the failure;
 - items `Review Points` leaves for the reviewer → the reviewer decides each item, and
   `/flow:revise` moves a decided one to `Design Decisions`.
 
-Then list the criteria verified by a current record, each with who ran it and the commit.
+Then list the criteria verified by a current record, each with who ran it and the commit, and
+for a carried record also the commit it was carried to and the reason.
 
 Then list the nits with their evidence, the checks skipped with their reason (reviews not required,
 layer 3 covered by CI, local branch differs), and confirm that nothing was changed.

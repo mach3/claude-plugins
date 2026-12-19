@@ -73,7 +73,7 @@ Collects the open review threads and comments, checks each against the code, and
 
 #### `/flow:gate`
 
-Judges, read-only, whether a pull request can be merged: GitHub's state (draft, conflicts, checks, reviews when the repository requires them, unresolved threads), and the pushed code against the linked issue's completion criteria, decisions and scope, checked by a subagent that did not write the code. A completion criterion that only a live run can show counts as verified once the body records the check at the pull request's head commit, with who ran it and what was observed; the report lists it with who ran it. It reports READY, FIX FIRST or BLOCKED, with the next step for each must and want item. After FIX FIRST, you merge once every want item is handled, running it again after a push or a body edit.
+Judges, read-only, whether a pull request can be merged: GitHub's state (draft, conflicts, checks, reviews when the repository requires them, unresolved threads), and the pushed code against the linked issue's completion criteria, decisions and scope, checked by a subagent that did not write the code. A completion criterion that only a live run can show counts as verified once the body records the check at the pull request's head commit, with who ran it and what was observed; the report lists it with who ran it. A record you carry to a later commit, judging that the commits since do not affect the check, keeps the commit the check ran on and says where it was carried and why. It reports READY, FIX FIRST or BLOCKED, with the next step for each must and want item. After FIX FIRST, you merge once every want item is handled, running it again after a push or a body edit.
 
 ### `/flow:commit`
 
