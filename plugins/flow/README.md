@@ -9,7 +9,7 @@ claude plugin marketplace add mach3/claude-plugins
 claude plugin install flow@mach3
 ```
 
-Requires `git` and Python 3.9 or later (standard library only). Some skills also use `gh` and `curl` (the issue and pull-request skills, and pull-request targets), `diff` and `patch` (`/flow:comment-optimize`), and `lsof` (the E2E guard in the test skills).
+Requires `git` and Python 3.9 or later (standard library only). Some skills also use `gh` and `curl` (the issue and pull-request skills, `/flow:next`, and pull-request targets), `diff` and `patch` (`/flow:comment-optimize`), and `lsof` (the E2E guard in the test skills).
 
 ## Skills
 

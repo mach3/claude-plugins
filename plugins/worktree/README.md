@@ -1,6 +1,6 @@
 # worktree
 
-Skills for working in git worktrees.
+Skills for creating, entering and removing git worktrees.
 
 ## Install
 
