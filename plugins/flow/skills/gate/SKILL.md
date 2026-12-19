@@ -129,7 +129,10 @@ session that wrote the code does not grade itself:
   origin/<base>...<headRefOid>`, `git show <headRefOid>:<path>`); return facts with evidence, not a verdict;
   with several linked issues, a change is outside the plan only when no linked issue's plan or
   Changes covers it, and one issue's Out of scope does not override another linked issue's plan
-  that covers the change
+  that covers the change; for each `not verifiable statically` criterion of a closing issue, look
+  for its record in the body as [Recorded checks](#recorded-checks) defines it, pasting that
+  section into the prompt, and report a checked box that matches no criterion as the unusable
+  record of the criterion it most likely meant
 
 When `headRefOid` is not available locally, do not fetch; ask the user to fetch, or record layer 2
 as unverified.
@@ -139,6 +142,7 @@ Require this response shape:
 ```markdown
 ## Completion criteria
 - [owner/repo#N criterion] met | not met | not verifiable statically — evidence (file:line, test name, or why)
+  - (closing issue, not verifiable statically only) record: its first line, `Run by` and `Commit` | none | unusable — the reason
 
 ## Recorded decisions
 - [decision] followed | violated — evidence
@@ -152,10 +156,54 @@ Require this response shape:
 
 The body check covers the closing keywords and `Refs #N` against `closingIssuesReferences` (a
 closing issue the body calls `Refs #N`, or a `Closes #N` that GitHub does not list, is inaccurate),
-`Breaking Changes`, `Verification`, and `Review Points`.
+`Breaking Changes`, `Verification`, and `Review Points`. Records of live checks are not part of the
+body check: what a live check observed cannot be seen in the code, so a record is never
+`inaccurate`.
 
 Verify every `not met`, `violated`, out-of-scope, and `inaccurate` item yourself against the cited
-evidence before using it. Drop items whose evidence does not hold.
+evidence before using it. Drop items whose evidence does not hold. Find each record the subagent
+reports in the body yourself, and judge it by [Recorded checks](#recorded-checks).
+
+## Recorded checks
+
+A record says that a completion criterion was verified by a live run, which code cannot show. Only
+records count; any other wording in the body does not. `/flow:pr` writes one for a check made before
+the pull request is opened, and `/flow:revise` for a check made after; they follow this section.
+
+```markdown
+- [x] <criterion text>
+  - Run by: <who ran it: the user, or the agent and how it started the session>
+  - Commit: <SHA the check ran on, at least 7 characters>
+  - Checked: <what was run, and what was observed>
+```
+
+- **Where**: in the body's verification section, the one headed `Verification`, `検証方法` or `検証`,
+  or, in a body filled from the repository's pull request template, the template's section for
+  verification.
+- **Criterion text**: the criterion as the issue body states it, Markdown included, without the
+  issue's own checkbox, with its line breaks joined into single spaces. Quote it in the issue's
+  language, even when the pull request is in another one. With more than one closing issue, prefix
+  it with `owner/repo#N: `, naming the issue it belongs to. A quote matches a criterion when, any
+  such prefix removed, the two are equal after trimming and collapsing each run of whitespace to one
+  space. Take it from the body itself: `completion_criteria` from `issue_body.py read` holds only
+  an item's first line.
+- **Run by**: a check the agent ran, such as in a child session, counts; say so here.
+- **Commit**: as the user or the conversation states it; when neither does, ask, and never guess.
+  It may be a later commit than the one the check ran on when the user judges that the commits
+  between do not affect the check.
+- **Checked**: names both what was run and what was observed. `OK`, `verified` or `checked by hand`
+  alone is not a record.
+- **Not verified**: a criterion with no live check is a plain bullet, not an unchecked box, so
+  ticking it in GitHub's interface cannot make a record without the three sub-items.
+- **One per criterion**: a new record replaces the criterion's earlier record or its not-verified
+  bullet.
+- Tests and static checks are not live checks and are not written as records.
+
+A record is **unusable** when it breaks a rule of this section, such as a quote that matches no
+criterion, a missing sub-item or a bare `Checked`. Otherwise it is **stale** when `headRefOid` does
+not start with its `Commit`, compared without regard to case, and **current** when it does. Only a
+current record counts, and only for a closing issue's `not verifiable statically` criterion;
+anywhere else a record changes nothing.
 
 ## 4. Layer 3: local checks
 
@@ -191,7 +239,8 @@ not reinterpret them per run. Each level is defined by what the user does about 
 - unpushed commits on the local branch;
 - uncommitted changes on the local branch;
 - unresolved threads in a repository that does not require reviews;
-- a completion criterion of a closing issue is `not verifiable statically`;
+- a completion criterion of a closing issue is `not verifiable statically` and has no current
+  record. One with a current record is no item;
 - failing non-required checks;
 - items the body's `Review Points` leaves for the reviewer, such as unresolved self-review findings
   or candidate test removals.
@@ -208,8 +257,10 @@ The verdict:
 - **BLOCKED** when there is any must item;
 - **FIX FIRST** when there is no must item and any want item. The user may merge once every want
   item is handled or explicitly skipped. When handling one changes the pull request (a push or a
-  body edit), run `/flow:gate` again before merging. A check that a person made leaves nothing this
-  skill can see, so a rerun still lists it; the user, not this skill, decides that it is handled;
+  body edit), run `/flow:gate` again before merging. A live check clears its want item only once it
+  is recorded in the body (see [Recorded checks](#recorded-checks)); any other check a person made
+  leaves nothing this skill can see, so a rerun still lists it, and the user, not this skill,
+  decides that it is handled;
 - **READY** otherwise, with nits at most.
 
 ## 6. Report
@@ -230,9 +281,18 @@ Then list each want item with its evidence and the next action:
 - uncommitted changes → the user commits and pushes them if they belong to this pull request, or
   confirms that they do not;
 - unresolved threads in a repository that does not require reviews → `/flow:revise` to triage;
-- a closing issue's criterion `not verifiable statically` → a person verifies it before merging;
+- a closing issue's criterion `not verifiable statically` → verify it with a live run, then record it
+  with `/flow:revise`. When its record is unusable, give the reason, so the record is fixed instead
+  of the check repeated. When the record is stale and no `oid` in the pull request's `commits`
+  starts with its `Commit`, compared without regard to case, the history was rewritten: say to
+  re-run the check. Otherwise list the `commits` after that one and say to
+  re-run the check, or to update `Commit` with `/flow:revise` when the user judges that those
+  commits do not affect it;
 - failing non-required checks → check whether the pull request causes the failure;
-- items `Review Points` leaves for the reviewer → the reviewer decides each item.
+- items `Review Points` leaves for the reviewer → the reviewer decides each item, and
+  `/flow:revise` moves a decided one to `Design Decisions`.
+
+Then list the criteria verified by a current record, each with who ran it and the commit.
 
 Then list the nits with their evidence, the checks skipped with their reason (reviews not required,
 layer 3 covered by CI, local branch differs), and confirm that nothing was changed.

@@ -62,6 +62,8 @@ The diff says what changed; the issue and the conversation say why. Prefer the c
 
 Check each completion criterion in the issue against the diff and the verification actually performed. In `Verification`, state which criteria are met and how, and list any that are not met or not verified. If a criterion is not met, use `Refs #N` instead of `Closes #N` unless the user decides otherwise.
 
+Write each criterion verified by a live check in this session, and each one left unverified, as the `## Recorded checks` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md` says; `/flow:gate` counts nothing else as a live check. Ask for anything a record needs that nobody stated together with the draft in step 4. The rest of `Verification` stays free-form.
+
 ## 3. Draft the pull request
 
 Title: follow the repository's evident pull request title style (check recent merged pull requests when unsure); otherwise a short, specific summary of the change.
@@ -86,11 +88,11 @@ ref: PROJ-123
 
 ## Verification
 
-- (Commands run and their results; manual checks performed; anything not verified and why.)
+- (Commands run and their results; records of live checks; anything not verified and why.)
 
 ## Review Points
 
-- (Where reviewer attention is wanted; open questions.)
+- (Open questions and unresolved items only.)
 ```
 
 Rules:
@@ -99,6 +101,7 @@ Rules:
 - Omit `Design Decisions` when the conversation holds no material, and `Breaking Changes` when there are none. Keep the other sections.
 - Record final decisions, not the path to them, unless a reversal itself is useful to the reviewer.
 - List every unresolved item from the `/flow:polish` report in `Review Points`, so reviewers and `/flow:gate` can see it. When the report is not in this session, do not reconstruct it.
+- Keep decisions out of `Review Points`: what the user has decided, scope exclusions included, goes in `Design Decisions`. `/flow:gate` lists every `Review Points` item as one the reviewer still has to decide.
 - Use the language of the repository's existing pull requests; default to the user's language.
 
 ## 4. Present for approval

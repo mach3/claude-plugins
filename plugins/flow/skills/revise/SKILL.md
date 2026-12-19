@@ -1,6 +1,6 @@
 ---
 name: revise
-description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
+description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, when the user reports a live check of a completion criterion, or when a Review Points item is decided, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py:*)
 ---
 
@@ -17,6 +17,7 @@ permission prompt.
 - Never reply to, react to, resolve, or submit a review on any thread or comment. Leave all reviewer communication to the user.
 - Never commit, stage, push, rebase, or otherwise modify the branch history. Leave the fixes uncommitted in the working tree.
 - Never edit a pull request or issue body without showing the exact final text and receiving explicit approval of it. Do not change titles, labels, reviewers, assignees, milestones, or projects.
+- Record a live check only as the user or the conversation reports it. Never write a record for a check that did not run.
 - Do not treat a review comment as correct because a reviewer or bot wrote it. Every accepted fix must be backed by repository evidence.
 - Keep fixes within the triage the user approved. Report useful but out-of-scope work instead of absorbing it.
 
@@ -63,6 +64,8 @@ Also fetch review summaries and conversation comments with `gh pr view <number> 
 
 Skip resolved threads. Keep outdated threads but mark them, since the code they refer to has moved. Keep threads whose last comment is by the pull request author as well: an author reply does not mean the matter is settled.
 
+Also collect, from the pull request body step 1 fetched, the items of its `Review Points` section, and, from the arguments and the conversation, the live checks of completion criteria the user reports: what was run, what was observed, who ran it, and the commit it ran on, and the records the user says still hold at a later commit. When there is any, take the closing issues from `gh pr view <number> --json closingIssuesReferences`, and read each one step 1 did not read from its own repository (`repository.owner.login`, `repository.name`), the same way with `extract --issue`; a record quotes the criterion of a closing issue.
+
 ## 3. Verify and triage
 
 Check every remaining comment against the code at `HEAD`, the issue, and the plan. Apply the same standard to human and bot reviewers. Classify each comment:
@@ -76,9 +79,16 @@ Read each thread in full, including the author's replies, and let them inform th
 
 When a comment requires a product or architecture decision that the issue and plan do not settle, do not classify it yourself. Put it to the user as a focused question.
 
-Present the triage as a table with the comment link, location, reviewer, gist, classification, and reason or planned change. Wait for explicit approval before editing any file. Any requested change to the triage invalidates prior approval: revise it, show the whole table again, and ask again.
+Classify each `Review Points` item as well:
+
+- **Settled** — the user has decided it, in the arguments or the conversation. Step 5 moves it to `Design Decisions` with the decision.
+- **Open** — not decided yet. List it in the table and ask the user to decide it or leave it open; a decision in the reply to the table settles it.
+
+Present the triage as a table with the comment link, location, reviewer, gist, classification, and reason or planned change; the `Review Points` items, the reported live checks and the records to carry to a later commit go in the same table. For each reported check, the table names the closing issue's criterion it records, and asks for whatever a record needs that neither the user nor the conversation states (who ran it, what was run and observed, the commit), so one reply settles the table. A check reported in the same run as a **Fix** is not recorded: it ran on code the fix changes, so it has to run again after the fix is pushed. Wait for explicit approval before editing any file. When the approved triage holds no **Fix**, no settled item and no record to write or carry, skip steps 4 and 5 and report in step 6. Any requested change to the triage invalidates prior approval: revise it, show the whole table again, and ask again.
 
 ## 4. Implement the accepted fixes
+
+Skip this step, `/flow:polish` included, when the triage holds no **Fix**.
 
 Implement in the parent agent so concurrent workers cannot race on the shared working tree. For each fix, re-read the current target and the relevant existing pattern, make the smallest complete change that addresses the comment, and run the narrowest check that can expose mistakes. Never weaken tests merely to obtain a pass.
 
@@ -88,9 +98,9 @@ Then invoke `/flow:polish` and follow it completely. Pass the starting `HEAD` fr
 
 ## 5. Update the pull request and issue bodies
 
-Decide whether the fixes make any statement in the pull request body or the linked issue inaccurate, such as the summary, design decisions, breaking changes, verification, the plan's recorded decisions or steps, the completion criteria, or the scope exclusions. If nothing is affected, say so and skip this step.
+Decide whether the fixes make any statement in the pull request body or the linked issue inaccurate, such as the summary, design decisions, breaking changes, verification, the plan's recorded decisions or steps, the completion criteria, or the scope exclusions. This step also runs for a live check to record, a record to carry to a later commit, and a settled `Review Points` item. If none of these applies, say so and skip this step.
 
-Otherwise, fetch the latest bodies byte-for-byte into the session's scratchpad. Do not use `gh` with a redirect or pipe: in sandboxed projects that runs inside the sandbox and fails TLS verification. Use `curl` and the script instead; stop and report when either fails:
+Otherwise, fetch the latest bodies that change byte-for-byte into the session's scratchpad; without a **Fix**, only the pull request body changes. Do not use `gh` with a redirect or pipe: in sandboxed projects that runs inside the sandbox and fails TLS verification. Use `curl` and the script instead; stop and report when either fails:
 
 ```bash
 curl -sS --fail-with-body -H "Authorization: Bearer $(gh auth token)" \
@@ -104,6 +114,8 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py extract <issue.json> <issue-
 Draft the revisions:
 
 - Pull request body: change only the statements the fixes affected, keeping the existing structure.
+- A live check: write it as a record in the format of the `## Recorded checks` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`, with what step 3 settled. A record the user says still holds at a later commit: change only its `Commit`.
+- A settled `Review Points` item: remove it from `Review Points` and add the decision to `Design Decisions`, adding that section when the body has none. When no item is left, write `- None.` under `Review Points`.
 - Issue implementation-plan block: revise the marker-free plan and merge it with the script `/flow:plan` uses, never by hand:
 
   ```bash
@@ -124,10 +136,11 @@ Report concisely:
 - threads awaiting a reviewer's response;
 - validation commands and results, including skipped checks and residual risk;
 - the `/flow:polish` report, and every item it did not apply with its reason;
-- pull request and issue body updates applied, or why none were needed;
+- pull request and issue body updates applied, or why none were needed, including the live checks recorded and the `Review Points` items moved to `Design Decisions`;
+- each reported live check that was not recorded because this run made a fix, with the instruction to run it again after the fix is pushed and then record it with `/flow:revise`;
 - any accepted fix left incomplete or blocked;
 - the step skipped in step 1, when the user said to proceed with unpushed commits;
-- confirmation that the changes remain uncommitted and that no reply or resolve was posted;
-- the next step, from the stage: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`. With uncommitted fixes this is `uncommitted` → `/flow:commit`; add that pushing follows the commit, and then `/flow:gate`.
+- confirmation that the changes remain uncommitted, or that the run changed no file, and that no reply or resolve was posted;
+- the next step, from the stage: run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`. With uncommitted fixes this is `uncommitted` → `/flow:commit`; add that pushing follows the commit, and then `/flow:gate`. A run that only edited the bodies leaves nothing to commit, and the stage names `/flow:gate`.
 
 Do not claim completion when an accepted fix or a verified in-scope defect remains unresolved.
