@@ -1,0 +1,9 @@
+claude-code-settings.json is a byte-for-byte copy of the JSON Schema for Claude Code
+settings published by SchemaStore:
+
+  Source:  https://www.schemastore.org/claude-code-settings.json
+  Fetched: 2026-12-20
+  SHA-256: 1fb7d5722628b31c608ca5c2f86a43ffb092cfee32a9b873bfa780c6e0b8693d
+
+SchemaStore (https://github.com/SchemaStore/schemastore) is licensed under the Apache
+License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). The file is unmodified.

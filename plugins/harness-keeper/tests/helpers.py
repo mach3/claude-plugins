@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -41,3 +42,83 @@ def run_json(test, path, *args, cwd=None, env=None):
     result = run(path, *args, cwd=cwd, env=env)
     test.assertEqual(result.returncode, 0, result.stderr)
     return json.loads(result.stdout) if result.stdout else None
+
+
+LINT = script("scripts", "lint.py")
+DEFAULT_IGNORE = ".claude/settings.local.json\n.claude/harness-keeper/\n"
+
+
+class Project:
+    """A fixture project in a temporary directory: files is {relative path: str or bytes}.
+    lint runs with CLAUDE_CONFIG_DIR pointed at an empty directory of its own, so the user's
+    real ~/.claude never leaks into a test."""
+
+    def __init__(self, files=None, in_git=True, commit=True):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = os.path.realpath(self.tmp.name)
+        self.root = os.path.join(base, "project")
+        self.config = os.path.join(base, "config")
+        os.makedirs(self.root)
+        os.makedirs(self.config)
+        files = dict(files or {})
+        if in_git:
+            files.setdefault(".gitignore", DEFAULT_IGNORE)
+            git(self.root, "init", "-q")
+        for rel, content in files.items():
+            self.write(rel, content)
+        if in_git and commit:
+            git(self.root, "add", "-A")
+            git(self.root, "commit", "-q", "--allow-empty", "-m", "init")
+
+    def path(self, rel):
+        return os.path.join(self.root, *rel.split("/"))
+
+    def write(self, rel, content):
+        path = self.path(rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        mode = "wb" if isinstance(content, bytes) else "w"
+        with open(path, mode, **({} if mode == "wb" else {"encoding": "utf-8"})) as f:
+            f.write(content)
+
+    def env(self, **extra):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=self.config)
+        env.update(extra)
+        return env
+
+    def lint(self, *args, cwd=None, env=None):
+        """(exit code, stdout JSON or None, stderr)."""
+        result = run(LINT, *args, cwd=cwd or self.root, env=env or self.env())
+        out = json.loads(result.stdout) if result.stdout.strip() else None
+        return result.returncode, out, result.stderr
+
+    def report(self, test, *args):
+        code, out, err = self.lint(*args)
+        test.assertIn(code, (0, 1), err)
+        with open(out["json"], encoding="utf-8") as f:
+            return json.load(f)
+
+    def close(self):
+        self.tmp.cleanup()
+
+
+def of(report, check):
+    return [f for f in report["findings"] if f["check"] == check]
+
+
+def coverage(report, check):
+    return next(c for c in report["coverage"] if c["check"] == check)
+
+
+def lint(test, files=None, **kwargs):
+    """A fixture project cleaned up after the test, and its lint report."""
+    p = Project(files, **kwargs)
+    test.addCleanup(p.close)
+    return p, p.report(test)
+
+
+def lint_report(test, files=None, **kwargs):
+    return lint(test, files, **kwargs)[1]
+
+
+def quotes(report, check):
+    return sorted(loc["quote"] for f in of(report, check) for loc in f["locations"])
