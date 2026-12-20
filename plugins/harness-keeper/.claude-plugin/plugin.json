@@ -1,0 +1,11 @@
+{
+  "name": "harness-keeper",
+  "description": "Skills that keep a project's Claude Code harness (CLAUDE.md, skills, settings, hooks, MCP) lean and correct: lint, inspect and audit, with a shared report",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["harness", "claude-md", "skills", "settings", "hooks", "lint", "maintenance"]
+}
