@@ -1,0 +1,8 @@
+{
+  "name": "scratch-44",
+  "description": "Throwaway fixture for the manual check of issue 44; not to be merged",
+  "author": {
+    "name": "mach3"
+  },
+  "license": "MIT"
+}
