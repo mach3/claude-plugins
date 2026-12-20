@@ -210,6 +210,10 @@ def _loc_key(loc):
 def _check(draft):
     if not isinstance(draft, dict):
         return ["draft: must be a JSON object"], []
+    try:
+        json.dumps(draft, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as e:
+        return ["draft: holds text that cannot be written as UTF-8 (%s)" % e.reason], []
     problems = _field("producer", draft.get("producer"), "producer")
     problems += _field("scope", draft.get("scope"), "object")
     problems += _check_coverage(draft.get("coverage"))
@@ -400,10 +404,11 @@ def _render_finding(lines, f):
 
 def render_markdown(report):
     findings = report["findings"]
-    replaced = {f["derived_from"] for f in findings
-                if f.get("derived_from") and f["derived_from"] != f["id"]}
+    live = [f for f in findings if f["status"] != "rejected"]
     rejected = [f for f in findings if f["status"] == "rejected"]
-    shown = [f for f in findings if f["status"] != "rejected" and f["id"] not in replaced]
+    replaced = {f["derived_from"] for f in live
+                if f.get("derived_from") and f["derived_from"] != f["id"]}
+    shown = [f for f in live if f["id"] not in replaced]
     defects = [f for f in shown if f["kind"] == "defect"]
     ablate = [f for f in shown if f["kind"] == "ablate_candidate"]
     by_severity = [(s, [f for f in defects if f["severity"] == s]) for s in ENUMS["severity"]]

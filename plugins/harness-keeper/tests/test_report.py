@@ -94,6 +94,10 @@ class FindingIdTest(unittest.TestCase):
         self.assertEqual(report.finding_id(finding(locations=[a, b])),
                          report.finding_id(finding(locations=[b, a])))
 
+    def test_a_leading_dot_slash_does_not_count(self):
+        self.assertEqual(report.finding_id(at(finding(), file="./CLAUDE.md")),
+                         report.finding_id(finding()))
+
 
 class ValidateTest(unittest.TestCase):
     def assertProblem(self, d, fragment):
@@ -162,6 +166,10 @@ class WriteTest(unittest.TestCase):
 
     def load(self, written):
         return json.loads(read(written["json"]))
+
+    def test_a_leading_dot_slash_is_dropped_from_the_stored_path(self):
+        stored = self.load(self.write(draft([at(finding(), file="./CLAUDE.md")])))
+        self.assertEqual(stored["findings"][0]["locations"][0]["file"], "CLAUDE.md")
 
     def test_pair_under_the_toplevel_from_a_subdirectory(self):
         os.makedirs(self.repo.path("sub", "dir"))
@@ -334,6 +342,22 @@ class MarkdownTest(unittest.TestCase):
         self.assertIn(": confirmed", text)
         self.assertIn("- Error: 1", text)
 
+    def test_a_rejected_finding_replaces_nothing(self):
+        kept = finding(check="C13", title="kept")
+        refused = finding(check="C14", status="rejected", title="refused",
+                          derived_from=report.finding_id(kept))
+        text = self.render([kept, refused])
+        self.assertIn(": kept", text)
+        self.assertIn("- Error: 1", text)
+        self.assertIn("1 candidates rejected.", text)
+
+    def test_a_rejected_ablate_candidate_is_only_counted(self):
+        text = self.render([finding(check="C7", kind="ablate_candidate", severity="info",
+                                    status="rejected", title="emphasis")])
+        self.assertNotIn(": emphasis", text)
+        self.assertIn("- Ablate candidates: 0", text)
+        self.assertIn("1 candidates rejected.", text)
+
 
 class CliTest(unittest.TestCase):
     def setUp(self):
@@ -372,6 +396,14 @@ class CliTest(unittest.TestCase):
         self.assertEqual(run(REPORT, "write", self.draft, cwd=self.repo.root).returncode, 2)
         self.assertEqual(run(REPORT, "write", self.draft + ".missing",
                              cwd=self.repo.root).returncode, 2)
+
+    def test_text_that_is_not_utf8_is_an_invalid_draft(self):
+        write(self.draft, json.dumps(draft([at(finding(), quote="\ud800")])))
+        r = run(REPORT, "write", self.draft, cwd=self.repo.root)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(r.stderr.splitlines()), 1, r.stderr)
+        self.assertIn("UTF-8", r.stderr)
+        self.assertEqual(self.repo.reports(), [])
 
     def test_latest_without_reports_and_usage_error(self):
         self.assertEqual(run(REPORT, "latest", cwd=self.repo.root).returncode, 1)
