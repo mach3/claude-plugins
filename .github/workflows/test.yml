@@ -34,6 +34,10 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: plugins/flow/tests
         run: python3 -m unittest -v
+      - name: harness-keeper
+        if: ${{ !cancelled() }}
+        working-directory: plugins/harness-keeper/tests
+        run: python3 -m unittest -v
       - name: worktree
         if: ${{ !cancelled() }}
         working-directory: plugins/worktree/tests
