@@ -1,7 +1,7 @@
 ---
 name: exit
 description: Remove the git worktree the session is in, and its branch. Checks it for uncommitted files first, returns the session with ExitWorktree keep, and then removes the worktree and deletes the branch only when every commit is merged, asking for permission before it removes anything. Works for worktrees made by /worktree:init, entered with /worktree:enter, or made with `git worktree add`. Use when the user says "/worktree:exit", "remove this worktree", "delete this worktree" or "clean up this worktree"; do not use to leave a worktree and keep it (use /worktree:leave), or to remove a worktree the session is not in.
-allowed-tools: ExitWorktree Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/worktree_check.py:*)
+allowed-tools: ExitWorktree Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/worktree_check.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/session_dirs.py:*)
 ---
 
 # Exit
@@ -22,9 +22,29 @@ On exit 1, report its message and stop. Otherwise it prints `worktree`, `branch`
 
 ## 2. Leave
 
-Call `ExitWorktree` with `action` set to `keep`. If its schema is not loaded, load it with ToolSearch first. It returns the session to the directory it was in before it entered the worktree.
+`ExitWorktree` returns the session to the directory it was started in. First check that it still exists:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/session_dirs.py
+```
+
+When `status` is `missing`, do not call `ExitWorktree`: report that the session cannot return to `start_dir`, which no longer exists, and that nothing changed. When the session is in a worktree session Claude Code started, it still is: ending the session lets Claude Code remove the worktree itself, without asking if it holds no work and the session is unnamed, and asking otherwise. Then give the report in [Stuck](#stuck), saying its commands are for when the worktree is still there after the session ends.
+
+Otherwise call `ExitWorktree` with `action` set to `keep`. If its schema is not loaded, load it with ToolSearch first.
 
 When it reports that no worktree session is active (for example the session was started inside the worktree), say the session is not in a worktree it can leave, and stop with nothing removed.
+
+Otherwise run `session_dirs.py` again, as above. When its `current` is still step 1's `worktree`, `ExitWorktree` could not return and left the session where it was. Do not run step 3. Report that the session could not leave, that it is no longer a worktree session, so Claude Code will not offer to remove the worktree when the session ends, and then give the report in [Stuck](#stuck).
+
+### Stuck
+
+Report that the worktree and the branch from step 1 are kept, and the lock from `lock` (`null` means none) with its `reason`. Then:
+
+- when `lock.holder` is `other`, the lock names another running process, likely a Claude Code session working in the worktree: say so and give no commands;
+- otherwise give the commands to run in the main checkout after ending this session, in order:
+  1. `git worktree unlock <worktree>`, only when `lock` is set: when `holder` is `self`, only if `git worktree list` still shows the worktree locked then; when it is `stale`, the lock names no pid or a process that has ended, so say the user should check its reason before unlocking;
+  2. `git worktree remove <worktree>`;
+  3. `git branch -d <branch>`.
 
 ## 3. Remove
 
