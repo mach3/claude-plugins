@@ -7,7 +7,7 @@ usage: branch_sync.py
 
 Prints one JSON object:
   branch          the current branch, or null when HEAD is detached
-  default_branch  the branch origin/HEAD points to, or null
+  default_branch  origin's default branch as scope.default_branch() finds it, or null
   head            full commit id of HEAD, or null before the first commit
   remote_head     full commit id of origin's branch, or null
   relation        "equal", "ahead" (local has commits origin lacks), "behind",
@@ -23,14 +23,14 @@ import os
 import subprocess
 import sys
 
-from scope import default_branch
+from scope import LS_REMOTE_TIMEOUT_SECONDS, default_branch
 
 GIT_ENV = dict(os.environ, LC_ALL="C")
 
 
-def git(*args):
-    return subprocess.run(["git", *args], env=GIT_ENV, capture_output=True, text=True,
-                          errors="replace", check=False)
+def git(*args, env=GIT_ENV, timeout=None):
+    return subprocess.run(["git", *args], env=env, capture_output=True, text=True,
+                          errors="replace", timeout=timeout, check=False)
 
 
 def out(*args):
@@ -51,7 +51,6 @@ def sync():
     branch = out("symbolic-ref", "--quiet", "--short", "HEAD")
     result = {
         "branch": branch,
-        "default_branch": default_branch("."),
         "head": out("rev-parse", "--verify", "--quiet", "HEAD"),
         "remote_head": None,
         "relation": "unknown",
@@ -60,7 +59,12 @@ def sync():
     }
     if branch is None:
         return result
-    r = git("ls-remote", "--exit-code", "origin", "refs/heads/" + branch)
+    try:
+        r = git("ls-remote", "--exit-code", "origin", "refs/heads/" + branch,
+                env=dict(GIT_ENV, GIT_TERMINAL_PROMPT="0"), timeout=LS_REMOTE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        result["error"] = "git ls-remote origin timed out after %d s" % LS_REMOTE_TIMEOUT_SECONDS
+        return result
     if r.returncode == 2:
         result["relation"] = "absent"
     elif r.returncode != 0:
@@ -79,7 +83,9 @@ def main(argv):
     if out("rev-parse", "--show-toplevel") is None:
         sys.stderr.write("branch_sync.py: not inside a git repository\n")
         return 1
-    print(json.dumps(sync(), ensure_ascii=False))
+    result = sync()
+    result["default_branch"] = default_branch(".")
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 

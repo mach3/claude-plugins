@@ -41,6 +41,10 @@ class BranchSyncTest(unittest.TestCase):
                          ("main", "main", "equal", False, None))
         self.assertEqual(r["head"], r["remote_head"])
 
+    def test_default_branch_without_origin_head(self):
+        git(self.repo, "remote", "set-head", "origin", "-d")
+        self.assertEqual(self.sync()["default_branch"], "main")
+
     def test_ahead(self):
         self.commit(self.repo, "b")
         self.assertEqual(self.sync()["relation"], "ahead")
