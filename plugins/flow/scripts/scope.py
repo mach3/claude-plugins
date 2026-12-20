@@ -9,7 +9,8 @@ usage: scope.py [--base REV [--head REV]]
 
 Prints one JSON object:
   root            absolute path of the repository's top level
-  default_branch  the branch origin/HEAD points to, or null
+  default_branch  origin's default branch as default_branch() finds it; null
+                  when --base is given
   head            the current branch, or null when HEAD is detached
   head_commit     full commit id of --head, or null without it
   base            full commit id of the base
@@ -33,7 +34,8 @@ Prints one JSON object:
                   for a rename, its old path's kind under "deleted").
 Paths are relative to root. On an error it prints a message to stderr, prints
 no JSON, and exits 1: outside a git repository, when --base or --head REV is
-not a commit, without --base when origin/HEAD is not set, and when the
+not a commit, without --base when neither origin nor origin/HEAD names the
+default branch, when origin/<default> has not been fetched, and when the
 merge-base cannot be computed.
 """
 import json
@@ -51,6 +53,8 @@ HUNK = re.compile(rb"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 COMMENT, CODE, TEST, DOC, CONFIG = "comment", "code", "test", "doc", "config"
 # Larger untracked files are not read: every scope.py caller pays for the read.
 MAX_READ_BYTES = 1024 * 1024
+# ls-remote can hang on an unresponsive origin; time out rather than stall the skill.
+LS_REMOTE_TIMEOUT_SECONDS = 20
 
 # Every rule leans toward "code": a code line read as comment, test, doc or
 # config makes /flow:polish skip a step that had something to check.
@@ -102,16 +106,16 @@ def decode(raw):
     return raw.decode("utf-8", "replace")
 
 
-def git(root, *args):
-    result = subprocess.run(["git", *args], cwd=root, env=GIT_ENV, capture_output=True,
-                            check=False)
+def git(root, *args, env=GIT_ENV, timeout=None):
+    result = subprocess.run(["git", *args], cwd=root, env=env, capture_output=True,
+                            timeout=timeout, check=False)
     if result.returncode != 0:
         raise ScopeError(decode(result.stderr).strip() or "git %s failed" % args[0])
     return result.stdout
 
 
-def git_text(root, *args):
-    return decode(git(root, *args)).strip()
+def git_text(root, *args, **kwargs):
+    return decode(git(root, *args, **kwargs)).strip()
 
 
 def git_ok(root, *args):
@@ -291,13 +295,15 @@ def resolve_base(root, given, head, default):
     if given is not None:
         return commit_id(root, given), "given"
     if default is None:
-        raise ScopeError("origin/HEAD is not set, so the default branch is unknown; "
-                         "pass --base or run `git remote set-head origin --auto`")
+        raise ScopeError("the default branch is unknown: origin did not answer and origin/HEAD "
+                         "is not set; pass --base")
     if head == default:
         return git_text(root, "rev-parse", "HEAD"), "head"
     try:
         return git_text(root, "merge-base", "HEAD", "origin/" + default), "merge-base"
     except ScopeError as e:
+        if git_ok(root, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/" + default) is None:
+            raise ScopeError("origin/%s is not in the local repository; fetch it first" % default)
         raise ScopeError("no merge-base of HEAD and origin/%s: %s" % (default, e))
 
 
@@ -313,8 +319,25 @@ def warnings_for(root, head, default):
     return warnings
 
 
+def symref_branch(ls_remote_output):
+    for line in ls_remote_output.splitlines():
+        target, _, name = line.partition("\t")
+        if name == "HEAD" and target.startswith("ref: refs/heads/"):
+            return target[len("ref: refs/heads/"):]
+    return None
+
+
 def default_branch(root):
-    """The branch origin/HEAD points to, or None."""
+    """origin's default branch as `git ls-remote` reports it; when origin gives none (error,
+    timeout, no HEAD symref), the branch the local origin/HEAD points to; otherwise None."""
+    try:
+        name = symref_branch(git_text(root, "ls-remote", "--symref", "origin", "HEAD",
+                                      env=dict(GIT_ENV, GIT_TERMINAL_PROMPT="0"),
+                                      timeout=LS_REMOTE_TIMEOUT_SECONDS))
+    except (ScopeError, subprocess.TimeoutExpired):
+        name = None
+    if name:
+        return name
     origin_head = git_ok(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
     return origin_head[len("refs/remotes/origin/"):] if origin_head else None
 
@@ -324,7 +347,7 @@ def scope(cwd, given=None, given_head=None):
     if root is None:
         raise ScopeError("not inside a git repository")
     head = git_ok(root, "symbolic-ref", "--quiet", "--short", "HEAD")
-    default = default_branch(root)
+    default = None if given is not None else default_branch(root)
 
     base, source = resolve_base(root, given, head, default)
     head_commit = None if given_head is None else commit_id(root, given_head)

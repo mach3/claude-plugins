@@ -24,10 +24,10 @@ class ScopeTest(unittest.TestCase):
         write(seed, "gone.txt", "bye\n")
         git(seed, "add", ".")
         git(seed, "commit", "-q", "-m", "init")
-        bare = os.path.join(self.tmp.name, "origin.git")
-        git(self.tmp.name, "clone", "-q", "--bare", seed, bare)
+        self.bare = os.path.join(self.tmp.name, "origin.git")
+        git(self.tmp.name, "clone", "-q", "--bare", seed, self.bare)
         self.repo = os.path.join(self.tmp.name, "work")
-        git(self.tmp.name, "clone", "-q", bare, self.repo)
+        git(self.tmp.name, "clone", "-q", self.bare, self.repo)
         self.main_commit = git(self.repo, "rev-parse", "HEAD")
 
     def run_scope(self, *args, cwd=None):
@@ -255,11 +255,48 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ""))
         self.assertIn("merge-base", result.stderr)
 
+        git(self.repo, "remote", "set-url", "origin", os.path.join(self.tmp.name, "missing.git"))
         git(self.repo, "remote", "set-head", "origin", "-d")
         result = self.run_scope()
         self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertIn("origin/HEAD", result.stderr)
-        self.assertEqual(self.scope("--base", "HEAD")["base_source"], "given")
+        self.assertIn("--base", result.stderr)
+        r = self.scope("--base", "HEAD")
+        self.assertEqual((r["base_source"], r["default_branch"]), ("given", None))
+
+    def task_branch(self):
+        git(self.repo, "checkout", "-q", "-b", "feat/1-x")
+        self.commit({"a.txt": "one\nTWO\nthree\n"})
+
+    def test_default_branch_is_asked_from_origin_without_origin_head(self):
+        git(self.repo, "remote", "set-head", "origin", "-d")
+        self.task_branch()
+        r = self.scope()
+        self.assertEqual((r["base"], r["base_source"], r["default_branch"]),
+                         (self.main_commit, "merge-base", "main"))
+
+    def test_a_given_base_leaves_the_default_branch_unresolved(self):
+        self.assertIsNone(self.scope("--base", "HEAD")["default_branch"])
+
+    def test_origin_wins_over_a_stale_origin_head(self):
+        git(self.repo, "branch", "-q", "old")
+        git(self.repo, "push", "-q", "origin", "old")
+        git(self.repo, "remote", "set-head", "origin", "old")
+        self.assertEqual(self.scope()["default_branch"], "main")
+
+    def test_unreachable_origin_falls_back_to_origin_head(self):
+        git(self.repo, "remote", "set-url", "origin", os.path.join(self.tmp.name, "missing.git"))
+        self.task_branch()
+        r = self.scope()
+        self.assertEqual((r["base"], r["default_branch"]), (self.main_commit, "main"))
+
+    def test_an_unfetched_default_branch_says_to_fetch(self):
+        git(self.bare, "branch", "trunk", "main")
+        git(self.bare, "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.task_branch()
+        result = self.run_scope()
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("origin/trunk", result.stderr)
+        self.assertIn("fetch", result.stderr)
 
 
 if __name__ == "__main__":

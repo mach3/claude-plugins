@@ -1,7 +1,7 @@
 ---
 name: commit
 description: Commit the working tree's changes, split by concern. Reads staged, unstaged and untracked changes, groups them into self-contained commits (or one commit when they share a single concern), presents the plan with a Conventional Commits message for each, and after approval stages and commits each group in order. Adds a ticket, version or date prefix and an issue number such as (#42) taken from the branch name. Use when the user says "/flow:commit", "commit this", "split this into commits" or "commit at the right granularity". Arguments are hints for the messages or grouping. Other skills that have already staged exactly what to commit and had the message approved call it with `--pre-approved <message>`.
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_SKILL_DIR}/scripts/check_files.py:*)
 ---
 
 # Commit
@@ -40,7 +40,7 @@ git diff --staged
 
 Read untracked files listed by `git status` when their names do not say enough. If nothing changed, say so and stop.
 
-On a branch other than the default branch, check that `/flow:polish` has covered the code changes. Take the default branch from `gh repo view --json defaultBranchRef`; when that fails, as without a GitHub remote, from `git symbolic-ref --short refs/remotes/origin/HEAD` without its leading `origin/`, and when that fails too, ask. Code `/flow:polish` has not covered is code changed after the last `/flow:polish` run in this conversation finished, on its own or inside `/flow:build` or `/flow:revise`, or changed by hand. A `/flow:build` or `/flow:revise` that stopped before its polish leaves its code uncovered. When the conversation cannot tell, as in a new session, ask. Documentation-only changes do not count. When some code is not covered, name those files, suggest `/flow:polish`, and stop. Continue only when the user says to commit anyway.
+On a branch other than the default branch, check that `/flow:polish` has covered the code changes. Take the default branch from `gh repo view --json defaultBranchRef`; when that fails, as without a GitHub remote, from the `default_branch` that `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py` prints, and when it is null or the script fails, ask. Code `/flow:polish` has not covered is code changed after the last `/flow:polish` run in this conversation finished, on its own or inside `/flow:build` or `/flow:revise`, or changed by hand. A `/flow:build` or `/flow:revise` that stopped before its polish leaves its code uncovered. When the conversation cannot tell, as in a new session, ask. Documentation-only changes do not count. When some code is not covered, name those files, suggest `/flow:polish`, and stop. Continue only when the user says to commit anyway.
 
 ### 2. Keep what the user staged
 
