@@ -42,7 +42,7 @@ Report that the worktree and the branch from step 1 are kept, and the lock from 
 
 - when `lock.holder` is `other`, the lock names another running process, likely a Claude Code session working in the worktree: say so and give no commands;
 - otherwise give the commands to run in the main checkout after ending this session, in order:
-  1. `git worktree unlock <worktree>`, only when `lock` is set: when `holder` is `self`, only if `git worktree list` still shows the worktree locked then; when it is `stale`, the lock names no pid or a process that has ended, so say the user should check its reason before unlocking;
+  1. `git worktree unlock <worktree>`, only when `lock` is set: when `holder` is `self`, only if `git worktree list` still shows the worktree locked then; when it is `stale`, the lock names no pid or a process that has ended or been replaced, so say the user should check its reason before unlocking;
   2. `git worktree remove <worktree>`;
   3. `git branch -d <branch>`.
 

@@ -21,10 +21,10 @@ usage:
         worktree   for linked and bare, the linked worktree start_dir is in, otherwise null
         current    the current directory's worktree, or null outside one
         lock       {reason, holder} when current is a locked linked worktree, otherwise null;
-                   holder is self when the reason names the pid in CLAUDE_PID or an
-                   ancestor of this process, other when it names another running process
-                   started when the lock says, stale when it names no pid or a process
-                   that has ended or been replaced
+                   holder is self when the reason names the pid in CLAUDE_PID or, without
+                   CLAUDE_PID, an ancestor of this process; other when it names another
+                   running process, unless the lock's start time shows the pid was reused;
+                   stale when it names no pid or a process that has ended or been replaced
 """
 import calendar
 import glob
@@ -134,7 +134,10 @@ def current_worktree(cwd):
 
 
 def ps(pid, field):
-    r = subprocess.run(["ps", "-o", field + "=", "-p", str(pid)], capture_output=True, check=False)
+    try:
+        r = subprocess.run(["ps", "-o", field + "=", "-p", str(pid)], capture_output=True, check=False)
+    except OSError:
+        return None
     return r.stdout.decode("utf-8", "replace").strip() if r.returncode == 0 else None
 
 
@@ -181,8 +184,13 @@ def holder(reason, own_pid):
     if match is None:
         return "stale"
     pid = int(match.group(1))
-    # CLAUDE_PID is undocumented; the session's claude process is also an ancestor of this one.
-    if str(pid) == own_pid or pid in ancestors(os.getppid()):
+    # CLAUDE_PID is undocumented; without it, the session's claude process is an ancestor of
+    # this one. With it, an ancestor can be another session that started this one with claude -p.
+    if own_pid:
+        is_self = str(pid) == own_pid
+    else:
+        is_self = pid in ancestors(os.getppid())
+    if is_self:
         return "self"
     return "other" if running(pid) and same_start(pid, reason) else "stale"
 

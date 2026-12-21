@@ -24,7 +24,7 @@ When it reports that no worktree session is active (for example the session was 
 
 Otherwise run `session_dirs.py` again, as above. When its `current` is the same as before, `ExitWorktree` could not return: report that the session is still in `current`, which is kept, that it is no longer a worktree session, and the lock line below, instead of the report that follows.
 
-The lock line: when `lock.holder` is `self`, say that `git worktree unlock <current>`, run in the main checkout after this session ends, releases the lock this session holds, if `git worktree list` still shows it then. When it is `other`, name the lock's `reason`: another running process, likely a Claude Code session, holds it. When it is `stale`, name the `reason` and say the lock names no pid or a process that has ended, so `git worktree unlock <current>` releases it once the user has checked the reason.
+The lock line: when `lock` is `null`, there is no lock to report. When `lock.holder` is `self`, say that `git worktree unlock <current>`, run in the main checkout after this session ends, releases the lock this session holds, if `git worktree list` still shows it then. When it is `other`, name the lock's `reason`: another running process, likely a Claude Code session, holds it. When it is `stale`, name the `reason` and say the lock names no pid or a process that has ended or been replaced, so `git worktree unlock <current>` releases it once the user has checked the reason.
 
 Otherwise report:
 

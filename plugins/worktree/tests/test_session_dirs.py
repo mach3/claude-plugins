@@ -1,12 +1,19 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 from helpers import bare_layout, git, repo_with_worktree, run, run_json, script, write
 
 SESSION_DIRS = script("scripts", "session_dirs.py")
+sys.path.insert(0, os.path.dirname(SESSION_DIRS))
+
+import session_dirs  # noqa: E402
+
 SESSION = "11111111-2222-3333-4444-555555555555"
 
 
@@ -64,7 +71,7 @@ class SessionDirsTest(unittest.TestCase):
         self.assertEqual(self.report()["status"], "missing")
 
     def test_a_half_written_last_line_is_ignored(self):
-        self.transcript({"type": "user", "cwd": self.wt}, tail='{"type": "worktree-st')
+        self.transcript({"type": "user", "cwd": self.wt}, tail='{"type": "worktree-state", "cwd": "/x", "worktreeSession": {"originalCwd": "/x')
         self.assertEqual(self.report()["status"], "linked")
 
     def assert_unknown(self, env=None):
@@ -99,23 +106,31 @@ class SessionDirsTest(unittest.TestCase):
         self.transcript({"type": "user", "cwd": self.main})
         self.assertIsNone(self.report(cwd=self.wt)["lock"])
         other = subprocess.Popen(["sleep", "60"])
+        started = time.strftime(session_dirs.CTIME, time.gmtime())
         self.addCleanup(other.wait)
         self.addCleanup(other.kill)
         ended = subprocess.Popen(["true"])
         ended.wait()
-        cases = (("claude session x (pid 4242 start …)", "self"),
-                 ("claude session x (pid %d start …)" % os.getpid(), "self"),
-                 ("claude session x (pid %d)" % other.pid, "other"),
-                 ("claude session x (pid %d start Mon Jan  5 01:00:00 2026)" % other.pid, "stale"),
-                 ("claude session x (pid %d start …)" % ended.pid, "stale"),
-                 ("portable", "stale"))
-        for reason, holder in cases:
-            with self.subTest(reason=reason):
+        no_pid_env = {k: v for k, v in self.env.items() if k != "CLAUDE_PID"}
+        cases = (("claude session x (pid 4242 start …)", "self", None),
+                 ("claude session x (pid %d start …)" % os.getpid(), "self", no_pid_env),
+                 ("claude session x (pid %d start …)" % os.getpid(), "other", None),
+                 ("claude session x (pid %d start %s)" % (other.pid, started), "other", None),
+                 ("claude session x (pid %d)" % other.pid, "other", None),
+                 ("claude session x (pid %d start Mon Jan  5 01:00:00 2026)" % other.pid, "stale", None),
+                 ("claude session x (pid %d start …)" % ended.pid, "stale", None),
+                 ("portable", "stale", None))
+        for reason, holder, env in cases:
+            with self.subTest(reason=reason, holder=holder):
                 git(self.main, "worktree", "lock", "--reason", reason, self.wt)
-                out = self.report(cwd=self.wt)
+                out = self.report(cwd=self.wt, env=env)
                 self.assertEqual((out["current"], out["lock"]),
                                  (self.wt, {"reason": reason, "holder": holder}))
                 git(self.main, "worktree", "unlock", self.wt)
+
+    def test_a_missing_ps_reads_as_no_answer(self):
+        with mock.patch.dict(os.environ, {"PATH": ""}):
+            self.assertIsNone(session_dirs.ps(1, "ppid"))
 
     def test_an_argument_is_refused(self):
         self.assertEqual(run(SESSION_DIRS, "x", cwd=self.main, env=self.env).returncode, 2)
