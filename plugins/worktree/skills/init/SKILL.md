@@ -1,7 +1,7 @@
 ---
 name: init
 description: Create a new git worktree with Claude Code's built-in worktree mechanism (EnterWorktree), move the session into it, and then prepare it with /worktree:setup. Names the worktree from the argument or the task at hand. Use when the user says "/worktree:init", "create a worktree", "start this work in a new worktree" or "work in a worktree"; do not use to prepare the current worktree (use /worktree:setup), to enter an existing worktree (use /worktree:enter), or to leave or remove one (use /worktree:leave or /worktree:exit).
-allowed-tools: EnterWorktree Bash(git worktree list:*) Bash(git branch --list -i:*)
+allowed-tools: EnterWorktree Bash(git worktree list:*) Bash(git branch --list -i:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/session_dirs.py:*)
 ---
 
 # Init
@@ -9,6 +9,26 @@ allowed-tools: EnterWorktree Bash(git worktree list:*) Bash(git branch --list -i
 Create a worktree for the work, move the session into it, and prepare it. Running this skill is the user's explicit request to work in a new worktree.
 
 The worktree is created only with Claude Code's `EnterWorktree` tool, given a `name`. That way Claude Code owns it: it lives under `.claude/worktrees/` on a new branch from the `worktree.baseRef` setting, `.worktreeinclude` is applied, and Claude Code cleans it up when the session leaves it.
+
+Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
+variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
+permission prompt.
+
+## 0. Check where leaving returns
+
+Leaving a worktree returns the session to the directory it was started in. When that directory is gone, or is a linked worktree that another session may remove, the session cannot leave the new worktree later. Run:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/session_dirs.py
+```
+
+Then act on `status`:
+
+- `linked`: stop with nothing changed. Say the session was started in `start_dir`, inside the linked worktree `worktree`; leaving the new worktree would return there, and would strand the session if that worktree were removed first. Tell the user to start a new session in the main checkout and run `/worktree:init` again. To name the main checkout, run `git worktree list --porcelain` and take its first `worktree` line; if it fails, say "the repository's main checkout" without a path.
+- `missing`: stop the same way, saying `start_dir` no longer exists, so leaving the new worktree could not return anywhere.
+- `bare`: go on, and say in the report that leaving returns to `start_dir`, in the worktree `worktree`, which must not be removed while this session is in the new one.
+- `unknown`: go on, and say in the report that the directory leaving returns to could not be determined (`reason`), and that it must not be a worktree that may be removed meanwhile.
+- `ok`: go on.
 
 ## 1. Name
 
@@ -51,7 +71,7 @@ Invoke `/worktree:setup` and follow it completely. It runs in the new worktree, 
 
 ## 5. Report
 
-Report the worktree's path and branch, the name you started from when step 2 moved to another one, setup's report, and how leaving works: asking Claude to exit the worktree keeps or removes it as the user chooses; ending the session removes it without asking when it holds no work (no changed or untracked files and no new commits; gitignored files, such as the ones setup copied, do not count) and the session is unnamed, and asks otherwise.
+Report the worktree's path and branch, the name you started from when step 2 moved to another one, the note from step 0 when it gave one, setup's report, and how leaving works: asking Claude to exit the worktree keeps or removes it as the user chooses; ending the session removes it without asking when it holds no work (no changed or untracked files and no new commits; gitignored files, such as the ones setup copied, do not count) and the session is unnamed, and asks otherwise.
 
 ## Never
 
