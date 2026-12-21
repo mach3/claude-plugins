@@ -100,12 +100,12 @@ def validate(draft):
     return _check(draft)[0]
 
 
-def _is_text(value):
+def is_text(value):
     return isinstance(value, str) and value.strip() != ""
 
 
 TYPES = {
-    "text": (_is_text, "a non-empty string"),
+    "text": (is_text, "a non-empty string"),
     "str": (lambda v: isinstance(v, str), "a string"),
     "str?": (lambda v: v is None or isinstance(v, str), "a string or null"),
     "object": (lambda v: isinstance(v, dict), "an object"),
@@ -137,7 +137,7 @@ def _fields(where, obj, spec):
             for p in _field("%s.%s" % (where, key), obj.get(key), kind)]
 
 
-def _check_file(where, path):
+def check_file(where, path):
     if not isinstance(path, str):
         return ["%s: must be a string" % where]
     rel = normalize_file(path)
@@ -150,10 +150,10 @@ def _check_file(where, path):
 def _check_location(where, loc):
     if not isinstance(loc, dict):
         return ["%s: must be an object" % where]
-    return _check_file(where + ".file", loc.get("file")) + _fields(where, loc, LOCATION_FIELDS)
+    return check_file(where + ".file", loc.get("file")) + _fields(where, loc, LOCATION_FIELDS)
 
 
-def _check_finding(where, f):
+def check_finding(where, f):
     if not isinstance(f, dict):
         return ["%s: must be an object" % where]
     problems = []
@@ -175,7 +175,7 @@ def _check_finding(where, f):
     s = f.get("suggestion")
     if isinstance(s, dict):
         problems += _fields(where + ".suggestion", s, SUGGESTION_FIELDS)
-        if s.get("action") == "add" and not _is_text(s.get("reduction_rejected")):
+        if s.get("action") == "add" and not is_text(s.get("reduction_rejected")):
             problems.append("%s.suggestion.reduction_rejected: an add suggestion must say why "
                             "removing, merging, moving or rewriting does not work" % where)
     return problems
@@ -191,7 +191,7 @@ def _check_coverage(coverage):
             problems.append("%s: must be an object" % where)
             continue
         problems += _fields(where, c, COVERAGE_FIELDS)
-        if c.get("status") in ("skipped", "not_available") and not _is_text(c.get("reason")):
+        if c.get("status") in ("skipped", "not_available") and not is_text(c.get("reason")):
             problems.append("%s.reason: a %s check needs a reason" % (where, c["status"]))
     return problems
 
@@ -226,7 +226,7 @@ def _check(draft):
     merged, first = [], {}
     for i, f in enumerate(raw):
         where = "findings[%d]" % i
-        found = _check_finding(where, f)
+        found = check_finding(where, f)
         if found:
             problems += found
             continue
@@ -409,15 +409,21 @@ def _render_finding(lines, f):
     lines.append("")
 
 
-def render_markdown(report):
-    findings = report["findings"]
+def shown(findings):
+    """The findings a report shows: not rejected, and not replaced by a live finding that
+    names them in derived_from. findings carry their id, as write_report returns them."""
     live = [f for f in findings if f["status"] != "rejected"]
-    rejected = [f for f in findings if f["status"] == "rejected"]
     replaced = {f["derived_from"] for f in live
                 if f.get("derived_from") and f["derived_from"] != f["id"]}
-    shown = [f for f in live if f["id"] not in replaced]
-    defects = [f for f in shown if f["kind"] == "defect"]
-    ablate = [f for f in shown if f["kind"] == "ablate_candidate"]
+    return [f for f in live if f["id"] not in replaced]
+
+
+def render_markdown(report):
+    findings = report["findings"]
+    rejected = [f for f in findings if f["status"] == "rejected"]
+    visible = shown(findings)
+    defects = [f for f in visible if f["kind"] == "defect"]
+    ablate = [f for f in visible if f["kind"] == "ablate_candidate"]
     by_severity = [(s, [f for f in defects if f["severity"] == s]) for s in ENUMS["severity"]]
     repo = report["repo"]
     dirty = {True: "yes", False: "no", None: "unknown"}[repo["dirty"]]
