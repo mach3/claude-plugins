@@ -39,15 +39,34 @@ class P2Test(unittest.TestCase):
     def test_duplicates_covered_and_conflicting_rules(self):
         r = lint(self, {
             ".claude/settings.json": settings(permissions={
-                "allow": ["Bash(npm:*)", "Bash(npm run build)", "Bash(rm:*)"],
+                "allow": ["Bash(npm:*)", "Bash(npm run build)", "Bash(rm:*)", "Bash(npm:*)"],
                 "deny": ["Bash(rm:*)"]}),
-            ".claude/settings.local.json": settings(permissions={"allow": ["Bash(npm:*)"]}),
         })
         titles = sorted(f["title"] for f in of(r, "P2"))
         self.assertEqual(titles, ["Allow rule is covered by a broader one",
                                   "Permission rule is duplicated",
                                   "Rule is both allowed and restricted"])
         self.assertEqual({f["severity"] for f in of(r, "P2")}, {"warning"})
+
+    def test_across_files_only_conflicts_count(self):
+        r = lint(self, {
+            ".claude/settings.json": settings(permissions={
+                "allow": ["Bash(npm run test:*)", "Bash(git push:*)", "Bash(ls)"]}),
+            ".claude/settings.local.json": settings(permissions={
+                "allow": ["Bash(npm:*)", "Bash(ls)"], "deny": ["Bash(git push:*)"]}),
+        })
+        self.assertEqual([f["title"] for f in of(r, "P2")], ["Rule is both allowed and restricted"])
+
+    def test_rules_that_allow_the_same_commands_are_duplicates(self):
+        r = lint(self, {".claude/settings.json": settings(permissions={
+            "allow": ["Bash(npm:*)", "Bash(npm *)"]})})
+        self.assertEqual([f["title"] for f in of(r, "P2")], ["Permission rule is duplicated"])
+
+    def test_a_word_prefix_does_not_cover_the_same_plain_prefix(self):
+        r = lint(self, {".claude/settings.json": settings(permissions={
+            "allow": ["Bash(npm:*)", "Bash(npm*)"]})})
+        self.assertEqual([f["title"] for f in of(r, "P2")],
+                         ["Allow rule is covered by a broader one"])
 
     def test_clean(self):
         r = lint(self, {".claude/settings.json": settings(permissions={

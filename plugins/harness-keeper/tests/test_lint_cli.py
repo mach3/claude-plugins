@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(script("scripts", "lint.py")))
 import lint  # noqa: E402
 import report  # noqa: E402
 from lint_checks import REGISTRY  # noqa: E402
+from lint_checks.harness import finding  # noqa: E402
 
 CHECKS = ["S1", "S2", "S3", "S4", "S5", "D1", "D2", "D3", "P1", "P2", "P5", "P6", "P7",
           "M1", "M2", "M3", "C13"]
@@ -54,6 +55,84 @@ class LintRunTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertGreater(out["counts"]["error"], 0)
 
+    def test_exit_0_when_there_are_only_warnings(self):
+        p = Project({"CLAUDE.md": "See `docs/setup.md`.\n", "docs/install.md": "x\n"})
+        self.addCleanup(p.close)
+        code, out, err = p.lint()
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out["counts"]["error"], out["counts"]["warning"] > 0), (0, True))
+
+    def test_counts_are_taken_after_identical_findings_merge(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+
+        def twice(h):
+            return [finding("S1", "error", "x", [("CLAUDE.md", 1, "x")], "x", "x")] * 2
+
+        out = mock.MagicMock()
+        with mock.patch.object(lint, "REGISTRY", [("S1", twice)] + REGISTRY[1:]), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr"):
+            code = lint.main([], cwd=p.root)
+        printed = json.loads("".join(c.args[0] for c in out.write.call_args_list))
+        self.assertEqual((code, printed["counts"]["error"]), (1, 1))
+
+    def test_an_invalid_report_exits_2_and_writes_nothing(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+
+        def bad(h):
+            return [{"check": "S1"}]
+
+        with mock.patch.object(lint, "REGISTRY", [("S1", bad)] + REGISTRY[1:]), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            code = lint.main([], cwd=p.root)
+        self.assertEqual(code, 2)
+        self.assertFalse(os.path.exists(p.path(".claude/harness-keeper/reports")))
+
+    def test_an_unexpected_error_exits_2(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+        with mock.patch.object(lint, "build_draft", side_effect=RuntimeError("boom")), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            code = lint.main([], cwd=p.root)
+        self.assertEqual(code, 2)
+
+    def test_a_report_that_cannot_be_handed_over_is_removed(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+        with mock.patch("sys.stdout") as stdout, mock.patch("sys.stderr"):
+            stdout.write.side_effect = OSError("closed")
+            code = lint.main([], cwd=p.root)
+        self.assertEqual(code, 2)
+        self.assertEqual(os.listdir(p.path(".claude/harness-keeper/reports")), [])
+
+    def test_a_hint_that_cannot_be_printed_keeps_the_report(self):
+        p = Project({"CLAUDE.md": "# Project\n", ".gitignore": ""})
+        self.addCleanup(p.close)
+        with mock.patch("sys.stdout"), mock.patch("sys.stderr") as stderr:
+            stderr.write.side_effect = OSError("closed")
+            code = lint.main([], cwd=p.root)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(os.listdir(p.path(".claude/harness-keeper/reports"))), 2)
+
+    def test_a_closed_stdout_exits_2_and_keeps_no_report(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+        proc = subprocess.Popen([sys.executable, script("scripts", "lint.py")], cwd=p.root,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc.stdout.close()
+        self.assertEqual(proc.wait(), 2)
+        self.assertEqual(os.listdir(p.path(".claude/harness-keeper/reports")), [])
+
+    def test_a_stdout_closed_from_the_start_exits_2_and_keeps_no_report(self):
+        p = Project({"CLAUDE.md": "# Project\n"})
+        self.addCleanup(p.close)
+        proc = subprocess.run(["sh", "-c", 'exec "$0" "$1" >&-', sys.executable,
+                               script("scripts", "lint.py")],
+                              cwd=p.root, stderr=subprocess.DEVNULL)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(os.listdir(p.path(".claude/harness-keeper/reports")), [])
+
     def test_arguments_are_a_usage_error(self):
         p = Project()
         self.addCleanup(p.close)
@@ -74,6 +153,8 @@ class LintRunTest(unittest.TestCase):
         self.addCleanup(p.close)
         os.chmod(p.path(".claude/rules/x.md"), 0)
         self.addCleanup(os.chmod, p.path(".claude/rules/x.md"), 0o644)
+        if os.access(p.path(".claude/rules/x.md"), os.R_OK):
+            self.skipTest("running as a user who can read any file")
         code, out, err = p.lint()
         self.assertEqual(code, 0, err)
         with open(out["json"], encoding="utf-8") as f:

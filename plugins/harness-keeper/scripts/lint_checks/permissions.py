@@ -45,6 +45,8 @@ class Rule:
             return True
         if self.tool != "Bash" or other.everything or self.exact is not None:
             return False
+        if self.word and other.word is False and other.prefix == self.prefix:
+            return False
         return self._matches(other.prefix if other.prefix is not None else other.exact)
 
     def broad(self):
@@ -91,24 +93,31 @@ def p1(h):
 def p2(h):
     entries = _permission_entries(h)
     out = []
-    seen = {}
+    seen = set()
     for entry in entries:
-        key = entry[1:]
-        if key in seen:
-            out.append(finding("P2", "warning", "Permission rule is duplicated",
-                               [_loc(*seen[key]), _loc(*entry)],
+        if entry in seen:
+            out.append(finding("P2", "warning", "Permission rule is duplicated", [_loc(*entry)],
                                "The same rule appears twice in permissions.%s." % entry[1],
                                "Keep one of them."))
-        else:
-            seen[key] = entry
+        seen.add(entry)
     allows = [(e, Rule(e[2])) for e in entries if e[1] == "allow"]
     for narrow, narrow_rule in allows:
-        broad = next((b for b, rule in allows if rule.covers(narrow_rule)), None)
-        if broad:
-            out.append(finding("P2", "warning", "Allow rule is covered by a broader one",
-                               [_loc(*narrow), _loc(*broad)],
-                               "Every command the narrower rule allows is already allowed.",
-                               "Remove the narrower rule."))
+        broad, broad_rule = next(((b, rule) for b, rule in allows
+                                  if b[0] == narrow[0] and rule.covers(narrow_rule)),
+                                 (None, None))
+        if broad is None:
+            continue
+        if narrow_rule.covers(broad_rule):
+            title, evidence, detail = ("Permission rule is duplicated",
+                                       "Both rules allow the same commands.",
+                                       "Keep one of them.")
+        else:
+            title, evidence, detail = ("Allow rule is covered by a broader one",
+                                       "Every command the narrower rule allows is already "
+                                       "allowed.",
+                                       "Remove the narrower rule.")
+        out.append(finding("P2", "warning", title, [_loc(*narrow), _loc(*broad)], evidence,
+                           detail))
     restricted = {}
     for entry in entries:
         if entry[1] != "allow":

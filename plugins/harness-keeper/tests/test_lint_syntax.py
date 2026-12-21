@@ -120,6 +120,10 @@ class S4Test(unittest.TestCase):
         })
         self.assertEqual(of(r, "S4"), [])
 
+    def test_a_package_name_is_not_an_import_even_when_its_scope_is_a_directory(self):
+        _, r = lint(self, {"CLAUDE.md": "Install @types/node.\n", "types/global.d.ts": "x\n"})
+        self.assertEqual(of(r, "S4"), [])
+
     def test_imports_are_followed_into_the_scope(self):
         _, r = lint(self, {"CLAUDE.md": "@a.md\n", "a.md": "@b.md\n", "b.md": "@c.md\n"})
         self.assertIn("b.md", r["scope"]["files"])

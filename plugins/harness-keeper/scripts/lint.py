@@ -91,17 +91,33 @@ def _main(argv, cwd):
         return fail("lint built an invalid report; nothing was written")
     except OSError as e:
         return fail("cannot write the report: %s" % e)
-    with open(written["json"], encoding="utf-8") as f:
-        findings = json.load(f)["findings"]
-    counts = {s: sum(1 for x in findings if x["severity"] == s)
+    counts = {s: sum(1 for x in written["findings"] if x["severity"] == s)
               for s in report.ENUMS["severity"]}
-    print(json.dumps({"json": written["json"], "markdown": written["markdown"],
-                      "counts": counts}))
+    try:
+        if sys.stdout is None:
+            raise OSError("stdout is closed")
+        print(json.dumps({"json": written["json"], "markdown": written["markdown"],
+                          "counts": counts}), flush=True)
+    except Exception:
+        for path in (written["json"], written["markdown"]):
+            os.remove(path)
+        raise
     suggestion = report.gitignore_suggestion(root)
     if suggestion:
-        print(suggestion, file=sys.stderr)
+        try:
+            print(suggestion, file=sys.stderr)
+        except OSError:
+            pass
     return 1 if counts["error"] else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    status = main(sys.argv[1:])
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except OSError:
+        # The interpreter flushes stdout again at exit and turns a second failure into exit
+        # status 120; pointing the descriptor at /dev/null lets status 2 stand.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    sys.exit(status)

@@ -380,6 +380,11 @@ class CliTest(unittest.TestCase):
         found = run_json(self, REPORT, "latest", cwd=self.repo.path("sub"))
         self.assertEqual(found, {"json": written["json"], "markdown": written["markdown"]})
 
+    def test_write_prints_only_the_paths_and_the_id_count(self):
+        r = run(REPORT, "write", self.draft, cwd=self.repo.path("sub"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(set(json.loads(r.stdout)), {"json", "markdown", "id_count"})
+
     def test_no_suggestion_when_ignored_and_gitignore_unchanged(self):
         write(self.repo.path(".gitignore"), ".claude/harness-keeper/\n")
         before = read(self.repo.path(".gitignore"))

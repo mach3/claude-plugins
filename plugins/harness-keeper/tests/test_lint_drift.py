@@ -61,6 +61,12 @@ class D1Test(unittest.TestCase):
         r = lint(self, {"CLAUDE.md": "---\nRun `npm run gone`.\n", "package.json": PACKAGE})
         self.assertEqual(quotes(r, "D1"), ["npm run gone"])
 
+    def test_placeholders_are_not_judged(self):
+        r = lint(self, {"CLAUDE.md": "`npm run <script>` `make <target>` `npm run ...` "
+                                     "`npm run {name}`\n",
+                        "package.json": PACKAGE, "Makefile": "build:\n\ttrue\n"})
+        self.assertEqual(of(r, "D1"), [])
+
     def test_a_makefile_with_pattern_rules_is_not_judged(self):
         r = lint(self, {"CLAUDE.md": "`make deploy`\n", "Makefile": "%.o: %.c\n\ttrue\n"})
         self.assertEqual(of(r, "D1"), [])
@@ -85,6 +91,20 @@ class D2Test(unittest.TestCase):
 
 
 class D3Test(unittest.TestCase):
+    def test_a_named_manager_and_another_package_are_not_judged(self):
+        r = lint(self, {"CLAUDE.md": "Use `pnpm`, never `npm` or `yarn`. `npm --prefix sub ci`\n",
+                        "pnpm-lock.yaml": "x\n"})
+        self.assertEqual(of(r, "D3"), [])
+
+    def test_a_watch_flag_is_not_a_workspace(self):
+        r = lint(self, {"CLAUDE.md": "`npm test -- -w` `yarn tsc -w` `npm -w pkg ci`\n",
+                        "pnpm-lock.yaml": "x\n"})
+        self.assertEqual(quotes(r, "D3"), ["npm test -- -w", "yarn tsc -w"])
+
+    def test_a_one_word_command_in_a_block_is_judged(self):
+        r = lint(self, {"CLAUDE.md": "```sh\nyarn\n```\n", "pnpm-lock.yaml": "x\n"})
+        self.assertEqual(quotes(r, "D3"), ["yarn"])
+
     def test_other_manager_is_a_warning(self):
         r = lint(self, {"CLAUDE.md": "`npm install`\n", "pnpm-lock.yaml": "x\n"})
         self.assertEqual(quotes(r, "D3"), ["npm install"])

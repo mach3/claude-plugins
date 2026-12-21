@@ -53,7 +53,8 @@ def config_dir():
 
 def git(root, *args):
     try:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True)
+        return subprocess.run(["git", "-C", root, *args], capture_output=True,
+                              env=report.git_env())
     except OSError:
         return None
 
@@ -350,10 +351,9 @@ class Harness:
         base = os.path.dirname(self.abs(rel))
         out = []
         for lineno, written, path in imports(md):
-            first = path.split("/")[0]
-            if not (path.endswith(".md") or os.path.exists(os.path.join(base, first))):
-                continue
             full = os.path.normpath(os.path.join(base, path))
+            if not (path.endswith(".md") or os.path.exists(full)):
+                continue
             target = self.rel(full) if inside(full, self.root) else None
             out.append((lineno, written, target, full))
         return out
@@ -363,8 +363,8 @@ class Harness:
 
     def json_value(self, rel, skip=True):
         """The parsed value of rel, or None when it is not in the set. When rel did not
-        parse, raises Skip so the check is not recorded as having run on it, or returns None
-        with skip=False."""
+        parse or is not valid UTF-8, raises Skip so the check is not recorded as having run
+        on it, or returns None with skip=False."""
         parsed = self.json.get(rel)
         if rel in self.undecodable:
             problem = "is not valid UTF-8"
@@ -376,10 +376,10 @@ class Harness:
             raise Skip("%s %s (S1)" % (rel, problem))
         return None
 
-    def json_get(self, rel, key, kind):
+    def json_get(self, rel, key, kind, skip=True):
         """rel's top-level key when the file is an object and the value is of kind, else
         None; raises Skip like json_value."""
-        data = self.json_value(rel)
+        data = self.json_value(rel, skip)
         value = data.get(key) if isinstance(data, dict) else None
         return value if isinstance(value, kind) else None
 

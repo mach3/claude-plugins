@@ -253,9 +253,16 @@ def _check(draft):
     return problems, merged
 
 
+def git_env():
+    """The environment for git calls: GIT_OPTIONAL_LOCKS=0 keeps git status from refreshing
+    .git/index, so a run never holds index.lock while the user runs git."""
+    return dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+
+
 def _git(cwd, *args):
     try:
-        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                              env=git_env())
     except OSError:
         return None
 
@@ -340,7 +347,7 @@ def write_report(draft, cwd=None):
     _place(directory, stem + ".json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     return {"json": os.path.join(directory, stem + ".json"),
             "markdown": os.path.join(directory, stem + ".md"),
-            "id_count": len(findings)}
+            "id_count": len(findings), "findings": findings}
 
 
 def latest_report(cwd=None, producer=None):
@@ -485,7 +492,7 @@ def main(argv):
     except OSError as e:
         print("harness-keeper: cannot write the report: %s" % e, file=sys.stderr)
         return 2
-    print(json.dumps(written))
+    print(json.dumps({k: written[k] for k in ("json", "markdown", "id_count")}))
     suggestion = gitignore_suggestion()
     if suggestion:
         print(suggestion, file=sys.stderr)

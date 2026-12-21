@@ -9,14 +9,19 @@ from .harness import SETTINGS, TOKEN, Skip, finding, git, inside
 
 MIN_SESSIONS = 10
 SERVER_LISTS = ("enabledMcpjsonServers", "disabledMcpjsonServers")
-SECRET_KEY = re.compile(r"TOKEN|SECRET|PASSWORD|API_KEY|APIKEY", re.I)
+SECRET_WORD = re.compile(r"(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY"
+                         r"|PRIVATE[_-]?KEY)(?:[_\-0-9]|$)", re.I)
+NOT_SECRET = re.compile(r"[_-](?:FILE|PATH|DIR|TTL_MS)$", re.I)
+CAMEL = (re.compile(r"([A-Z]+)([A-Z][a-z])"), re.compile(r"([a-z0-9])([A-Z])"))
 REFERENCE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 
 
-def _servers(h):
+def _servers(h, skip=True):
     if ".mcp.json" not in h.files and h.exists(".mcp.json"):
+        if not skip:
+            return {}
         raise Skip(".mcp.json is not in the project layer (it is ignored or not readable)")
-    return h.json_get(".mcp.json", "mcpServers", dict) or {}
+    return h.json_get(".mcp.json", "mcpServers", dict, skip) or {}
 
 
 def _server_lists(h):
@@ -136,7 +141,8 @@ def _sessions(h, roots, since):
                 if os.path.getmtime(path) < since:
                     continue
                 cwd, first, last, calls = _scan(path, roots)
-                if cwd is None or not _inside_any(cwd, roots) or last is None or last < since:
+                if (cwd is None or not _inside_any(cwd, roots) or last is None
+                        or (first or last) < since):
                     continue
                 sub = os.path.join(directory, name[:-len(".jsonl")], "subagents")
                 if os.path.isdir(sub):
@@ -203,24 +209,30 @@ def m2(h):
     return out
 
 
+def _secret_name(key):
+    for split in CAMEL:
+        key = split.sub(r"\1_\2", key)
+    return bool(SECRET_WORD.search(key)) and not NOT_SECRET.search(key)
+
+
 def _literal_secret(key, value):
     if not isinstance(value, str):
         return False
     literal = REFERENCE.sub("", value).strip()
     if not literal:
         return False
-    return bool(TOKEN.search(literal)) or (bool(SECRET_KEY.search(key)) and len(literal) >= 8)
+    return bool(TOKEN.search(literal)) or (_secret_name(key) and len(literal) >= 8)
 
 
 def m3(h):
     places = []
-    for name, server in _servers(h).items():
+    for name, server in _servers(h, skip=False).items():
         for field in ("env", "headers"):
             values = server.get(field) if isinstance(server, dict) else None
             if isinstance(values, dict):
                 places += [(".mcp.json", "mcpServers.%s.%s.%s" % (name, field, k), k, v)
                            for k, v in values.items()]
-    env = h.json_get(".claude/settings.json", "env", dict) or {}
+    env = h.json_get(".claude/settings.json", "env", dict, skip=False) or {}
     places += [(".claude/settings.json", "env.%s" % k, k, v) for k, v in env.items()]
     return [finding("M3", "error", "A secret is written as a literal value", [(rel, None, path)],
                     "The value looks like a token or password and is not a ${VAR} reference. "

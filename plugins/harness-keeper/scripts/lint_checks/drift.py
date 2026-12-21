@@ -10,10 +10,13 @@ from .harness import code_tokens, commands, finding, inside, load_json
 SCRIPT = re.compile(r"^(npm|pnpm|yarn|bun)\s+run\s+([^\s-]\S*)")
 NPM_LIFECYCLE = re.compile(r"^npm\s+(test|start)(?:\s|$)")
 MAKE = re.compile(r"^make\s+(?:\S+=\S*\s+)*([^\s=-][^\s=]*)(?=\s|$)")
-ELSEWHERE = re.compile(r"(?:^|\s)(?:-w|-C|--workspaces?|--prefix|--cwd|--dir|--filter)(?:[=\s]|$)")
+PACKAGE_OPTIONS = {"--workspace", "--workspaces", "--prefix", "--cwd", "--dir", "--filter"}
+ELSEWHERE = re.compile(r"(?:^|\s)(?:%s)(?:[=\s]|$)"
+                       % "|".join(["-w", "-C"] + sorted(PACKAGE_OPTIONS)))
 MAKE_RULE = re.compile(r"^([^\s:#=][^:#=]*?)\s*::?(?!=)", re.M)
 MAKE_INCLUDE = re.compile(r"^\s*-?s?include\s", re.M)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")
+PLACEHOLDER = re.compile(r"[<>{}$\[\]]|\.\.\.")
 PATH_EXCLUDED = set(" *?[]{}<>$~:@")
 LOCKFILES = {"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "package-lock.json": "npm",
              "bun.lock": "bun", "bun.lockb": "bun"}
@@ -68,6 +71,8 @@ def d1(h):
                 continue
             name = _script(cmd)
             if name is not None:
+                if PLACEHOLDER.search(name):
+                    continue
                 package, data = _nearest_package(h, os.path.dirname(h.abs(rel)), packages)
                 scripts = data.get("scripts") if data else None
                 if data is None or (isinstance(scripts, dict) and name in scripts):
@@ -79,7 +84,8 @@ def d1(h):
                                    "script was dropped on purpose."))
                 continue
             m = MAKE.match(cmd)
-            if m and targets is not None and m.group(1) not in targets:
+            if (m and targets is not None and m.group(1) not in targets
+                    and not PLACEHOLDER.search(m.group(1))):
                 out.append(finding("D1", "error", "Command names a make target the Makefile lacks",
                                    [(rel, lineno, cmd)],
                                    "%s defines no %r target." % (make_file, m.group(1)),
@@ -90,7 +96,7 @@ def d1(h):
 
 def _path_token(token):
     token = report.normalize_file(token.rstrip(".,;)").split("#")[0]).rstrip("/")
-    if "/" not in token or token.startswith(("/", "-")) or "..." in token:
+    if "/" not in token or token.startswith(("/", "-")) or PLACEHOLDER.search(token):
         return None
     if PATH_EXCLUDED & set(token):
         return None
@@ -125,15 +131,25 @@ def _manager(h):
     return found.pop() if len(found) == 1 else None
 
 
+def _names_another_package(words):
+    # -w counts only right after the manager: later it is usually a tool's watch flag (tsc -w).
+    own = words[:words.index("--")] if "--" in words else words
+    return words[1:2] in (["-w"], ["-C"]) or any(w.split("=")[0] in PACKAGE_OPTIONS for w in own)
+
+
 def d3(h):
     manager = _manager(h)
     if manager is None:
         return []
     out = []
     for rel in h.md_files():
+        block_lines = {lineno for lineno, _ in h.markdown[rel].shell_lines}
         for lineno, cmd in commands(h.markdown[rel]):
             words = cmd.split()
-            if words[0] not in MANAGERS or words[0] == manager or GLOBAL_FLAGS & set(words[1:]):
+            if len(words) < 2 and lineno not in block_lines:
+                continue
+            if (words[0] not in MANAGERS or words[0] == manager
+                    or GLOBAL_FLAGS & set(words[1:]) or _names_another_package(words)):
                 continue
             out.append(finding("D3", "warning", "Command uses a different package manager",
                                [(rel, lineno, cmd)],
