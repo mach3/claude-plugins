@@ -119,7 +119,7 @@ PLANTED = [Planted(*p) for p in [
     (("C11",), ".claude/skills/deploy/SKILL.md", "allowed-tools: Read"),
     (("C13",), ".claude/skills/review/SKILL.md", "Before you open a pull request"),
     (("C19",), "CLAUDE.md", "Never run `git push --force`."),
-    (("C20", "C6"), "CLAUDE.md", "check its header for a generated-code notice"),
+    (("C20",), "CLAUDE.md", "check its header for a generated-code notice"),
     (("P4", "P1", "P2"), ".claude/settings.json", "sh -c"),
     (("P8",), ".claude/hooks/guard.py", "sys.exit(0)"),
 ]]

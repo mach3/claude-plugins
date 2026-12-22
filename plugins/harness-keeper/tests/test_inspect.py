@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from helpers import Project, git, run, script
+from helpers import Project, git, read, run, script
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(script("scripts", "inspection.py")))
@@ -61,6 +61,9 @@ class Run:
                   encoding="utf-8") as f:
             json.dump({"findings": list(findings), "judgments": list(judgments)}, f)
 
+    def prompt(self, kind):
+        return read(next(u["prompt"] for u in self.out["units"] if u["unit"] == self.unit(kind)))
+
     def problems(self, kind):
         out = self.call("check", status=0)
         return next(u for u in out["units"] if u["unit"] == self.unit(kind))
@@ -106,9 +109,7 @@ class PrepareTest(unittest.TestCase):
         r2 = Run(self, dict(SKILLS, **{"CLAUDE.md": CLAUDE}))
         self.assertEqual([u["kind"] for u in r2.state["units"]], ["file", "cross", "code"])
         self.assertEqual(len(r2.state["candidates"]), 1)
-        with open(next(u["prompt"] for u in r2.out["units"] if u["unit"] == r2.unit("cross")),
-                  encoding="utf-8") as f:
-            self.assertIn(r2.candidate(), f.read())
+        self.assertIn(r2.candidate(), r2.prompt("cross"))
 
     def test_each_run_gets_its_own_directory(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
@@ -116,8 +117,9 @@ class PrepareTest(unittest.TestCase):
         self.assertNotEqual(again["run"], r.dir)
 
     def test_history_only_in_git(self):
-        self.assertIn("CLAUDE.md", Run(self, {"CLAUDE.md": CLAUDE}).state["history"])
-        self.assertEqual(Run(self, {"CLAUDE.md": CLAUDE}, in_git=False).state["history"], {})
+        self.assertIn("## Git history", Run(self, {"CLAUDE.md": CLAUDE}).prompt("file"))
+        self.assertNotIn("## Git history",
+                         Run(self, {"CLAUDE.md": CLAUDE}, in_git=False).prompt("file"))
 
     def test_refuses_a_relative_path(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
@@ -157,6 +159,12 @@ class CheckTest(unittest.TestCase):
         self.r.p.write(".env", "SECRET_VALUE=abcdefghij\n")
         self.r.reply("code", [finding("D5", ".env", "SECRET_VALUE=abcdefghij")])
         self.assertIn("may quote", self.r.problems("code")["problems"][0])
+
+    def test_outside_git_the_code_unit_never_quotes_a_hidden_file(self):
+        r = Run(self, {"CLAUDE.md": CLAUDE}, in_git=False)
+        r.p.write(".env", "SECRET_VALUE=abcdefghij\n")
+        r.reply("code", [finding("D5", ".env", "SECRET_VALUE=abcdefghij")])
+        self.assertIn("may quote", r.problems("code")["problems"][0])
 
     def test_a_check_outside_the_unit_is_refused(self):
         self.r.reply("file", [finding("D4", "CLAUDE.md", "Never commit.")])
@@ -259,11 +267,13 @@ class FinishTest(unittest.TestCase):
         r = Run(self, {"CLAUDE.md": CLAUDE})
         r.reply("file", [finding("C1", "CLAUDE.md", "Always run the linter before you commit"),
                          finding("C7", "CLAUDE.md", "Never commit."),
+                         finding("C9", "CLAUDE.md", "# Project\n\nAlways run the linter"),
+                         finding("C21", "CLAUDE.md", "before you commit anything."),
                          finding("C5", "CLAUDE.md", "# Project", ablate=True)])
         out, data, _ = r.finish(status=1)
         self.assertEqual(of(data, "C1")[0]["severity"], "error")
-        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C5")],
-                         ["ablate_candidate", "ablate_candidate"])
+        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C9", "C21", "C5")],
+                         ["ablate_candidate"] * 4)
         self.assertEqual(out["counts"]["error"], 1)
 
     def test_line_is_null_for_a_repeated_quote(self):
@@ -298,6 +308,17 @@ class FinishTest(unittest.TestCase):
         self.assertEqual(of(data, "C5")[0]["origin"]["pr"], 12)
         self.assertEqual(of(data, "C21")[0]["origin"]["pr"], 9)
 
+    def test_origin_names_the_commit_of_the_quote_s_unique_line(self):
+        p = Project({"CLAUDE.md": "# Project\n\n---\n\nFirst rule here.\n"})
+        self.addCleanup(p.close)
+        p.write("CLAUDE.md", "# Project\n\n---\n\nFirst rule here.\n\n---\nSecond rule added.\n")
+        git(p.root, "commit", "-qam", "docs: add a second rule")
+        second = git(p.root, "rev-parse", "HEAD")
+        r = Run(self, project=p)
+        r.reply("file", [finding("C5", "CLAUDE.md", "---\nSecond rule added.")])
+        _, data, _ = r.finish()
+        self.assertEqual(of(data, "C5")[0]["origin"]["commit"], second)
+
     def test_origin_is_null_for_an_uncommitted_file(self):
         r = Run(self, {"CLAUDE.md": CLAUDE}, commit=False)
         r.reply("file", [finding("C5", "CLAUDE.md", "Never commit.")])
@@ -311,6 +332,16 @@ class FinishTest(unittest.TestCase):
         out, data, _ = r.finish()
         self.assertEqual(of(data, "C2"), [])
         self.assertEqual(out["dropped"], 1)
+
+    def test_a_token_quoted_by_a_judge_is_redacted_in_the_report(self):
+        token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
+        r = Run(self, {"CLAUDE.md": CLAUDE + "Use the token %s for the API.\n" % token})
+        r.reply("file", [finding("C4", "CLAUDE.md", "Use the token %s for the API." % token,
+                                 evidence="It holds %s." % token)])
+        out, data, markdown = r.finish()
+        self.assertNotIn(token, read(out["json"]))
+        self.assertNotIn(token, markdown)
+        self.assertIn("<redacted>", of(data, "C4")[0]["locations"][0]["quote"])
 
     def test_a_file_changed_during_the_run_is_listed_and_its_stale_quote_dropped(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
