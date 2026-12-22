@@ -209,7 +209,7 @@ def prepare(parent, cwd=None):
              for files in split_files({rel: sizes[rel] for rel in md})]
     candidates = [dict(f, id=report.finding_id(f)) for f in draft["findings"]
                   if f["check"] == "C13"]
-    if len(md) >= 2 or candidates:
+    if md:
         units.append({"kind": "cross", "checks": list(CROSS_CHECKS), "files": md})
     if harness.files:
         units.append({"kind": "code", "checks": list(CODE_CHECKS), "files": list(harness.files)})

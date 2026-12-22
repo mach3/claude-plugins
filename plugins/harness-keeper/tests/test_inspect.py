@@ -105,7 +105,8 @@ class SplitTest(unittest.TestCase):
 class PrepareTest(unittest.TestCase):
     def test_units_follow_the_files(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
-        self.assertEqual([u["kind"] for u in r.state["units"]], ["file", "code"])
+        self.assertEqual([u["kind"] for u in r.state["units"]], ["file", "cross", "code"])
+        self.assertEqual(r.state["candidates"], [])
         r2 = Run(self, dict(SKILLS, **{"CLAUDE.md": CLAUDE}))
         self.assertEqual([u["kind"] for u in r2.state["units"]], ["file", "cross", "code"])
         self.assertEqual(len(r2.state["candidates"]), 1)
@@ -364,11 +365,13 @@ class FinishTest(unittest.TestCase):
     def test_a_unit_without_a_reply_leaves_its_checks_skipped(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
         r.reply("code", [])
+        r.reply("cross", [])
         out, data, _ = r.finish()
         self.assertEqual(out["failed_units"], [r.unit("file")])
         self.assertEqual(coverage(data, "C1")[0],
                          {"check": "C1", "status": "skipped", "reason": "not read: CLAUDE.md"})
         self.assertEqual(coverage(data, "D4")[0], {"check": "D4", "status": "ran"})
+        self.assertEqual(coverage(data, "C10")[0], {"check": "C10", "status": "ran"})
         self.assertEqual(len(coverage(data, "C13")), 1)
 
     def test_the_harness_is_unchanged_by_a_run(self):
