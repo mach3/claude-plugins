@@ -54,8 +54,7 @@ SEVERITY = {
 }
 ABLATE = ("C7", "C9", "C21")
 HISTORY_CHECKS = ("C20", "C21")
-OVERLAP = {"C2": ("S4", "S5", "D2"), "D4": ("D1", "D3"), "D5": ("D1", "D3"),
-           "P3": ("P1", "P2"), "P4": ("P1", "P2"), "P8": ("P7",)}
+OVERLAP = {"C2": ("S4", "S5", "D2"), "D4": ("D1", "D3"), "D5": ("D1", "D3")}
 BATCH_CHARS = 60000
 MAX_FILE_UNITS = 8
 MIN_QUOTE_CHARS = 8
@@ -407,7 +406,7 @@ def _validate(state, unit, reply, files):
 
 def review(run):
     """Check every unit; returns (state, files, results) where results maps a unit name to
-    {status, problems, findings, judgments, failed, dropped}."""
+    {status, problems, findings, judgments, dropped}."""
     state = load_state(run)
     files = Files(state)
     results, seen = {}, {}
@@ -416,21 +415,21 @@ def review(run):
     for unit in state["units"]:
         path = os.path.join(run, unit["unit"] + ".result.json")
         result = {"status": "ok", "problems": [], "findings": [], "judgments": [],
-                  "failed": False, "dropped": 0}
+                  "dropped": 0}
         results[unit["unit"]] = result
         try:
             with open(path, encoding="utf-8") as fh:
                 reply = json.load(fh)
             problems, findings, judgments = _validate(state, unit, reply, files)
         except FileNotFoundError:
-            result.update(status="missing", failed=True)
+            result.update(status="missing")
             continue
         except (OSError, ValueError) as e:
-            result.update(status="problems", failed=True,
+            result.update(status="problems",
                           problems=["%s: the reply is not JSON: %s" % (unit["unit"], e)])
             continue
         except Unreadable as e:
-            result.update(status="problems", failed=True, problems=[str(e)])
+            result.update(status="problems", problems=[str(e)])
             continue
         given = sum(len(v) for v in (reply.get("findings"), reply.get("judgments"))
                     if isinstance(v, list))
