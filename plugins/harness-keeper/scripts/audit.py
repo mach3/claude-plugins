@@ -211,7 +211,9 @@ def merge(run):
 
 
 def _one_line(value):
-    return " ".join(value.split())[:report.GROUP_TITLE_MAX].strip() if isinstance(value, str) else ""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(report.redact(value).split())[:report.GROUP_TITLE_MAX].strip()
 
 
 def repair(raw, fileable_titles):
@@ -263,7 +265,30 @@ def repair(raw, fileable_titles):
 
 LINKING = re.compile(r"(?<![\w/.-])@(?=\w)|#(?=[0-9])|\bGH(?=-[0-9])|\bgithub(?=\.com)",
                      re.IGNORECASE)
-CODE_SPAN = re.compile(r"(`+)(?!`).+?(?<!`)\1(?!`)")
+BACKTICKS = re.compile(r"`+")
+
+
+def _code_spans(text):
+    """Follows CommonMark: a backslash escapes only a run's first backtick, and only the next run
+    of the same length closes a span; GitHub finds mentions in text an unclosed run leaves outside."""
+    spans, pos = [], 0
+    while True:
+        run = BACKTICKS.search(text, pos)
+        if run is None:
+            return spans
+        start = slash = run.start()
+        while slash > pos and text[slash - 1] == "\\":
+            slash -= 1
+        if (start - slash) % 2:
+            start += 1
+        size = run.end() - start
+        close = next((c for c in BACKTICKS.finditer(text, run.end())
+                      if c.end() - c.start() == size), None) if size else None
+        if close is None:
+            pos = run.end()
+        else:
+            spans.append((start, close.end()))
+            pos = close.end()
 
 
 def _unlinked(text):
@@ -274,18 +299,18 @@ def _unlinked(text):
 
 
 def _text(value):
-    """value as one line of Markdown prose; code spans are kept as they are, since GitHub
-    neither decodes entities nor finds mentions inside them."""
+    """Code spans are kept as they are, since GitHub neither decodes entities nor finds
+    mentions inside them."""
     text, out, pos = " ".join(str(value).split()), [], 0
-    for m in CODE_SPAN.finditer(text):
-        out += [_unlinked(html.escape(text[pos:m.start()], quote=False)), m.group(0)]
-        pos = m.end()
+    for start, end in _code_spans(text):
+        out += [_unlinked(html.escape(text[pos:start], quote=False)), text[start:end]]
+        pos = end
     out.append(_unlinked(html.escape(text[pos:], quote=False)))
     return "".join(out)
 
 
 def _fence(text):
-    runs = re.findall(r"`+", text)
+    runs = BACKTICKS.findall(text)
     return "`" * max(3, max((len(r) for r in runs), default=0) + 1)
 
 
@@ -390,7 +415,7 @@ def finish(run):
     drafts, too_long, mode, reason = [], [], audit["mode"], audit["reason"]
     if mode != "disabled":
         try:
-            drafts, too_long = write_drafts(written["report"], written["json"], mode,
+            drafts, too_long = write_drafts(load_json(written["json"]), written["json"], mode,
                                             audit["similar"])
         except OSError as e:
             mode, reason = "disabled", "cannot write the drafts: %s" % e

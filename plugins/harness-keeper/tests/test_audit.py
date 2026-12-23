@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -51,13 +52,13 @@ class Audit:
         for rel, text in untracked:
             self.p.write(rel, text)
         self.r = Run(test, project=self.p)
-        self.has_gh = gh
         if origin:
             git(self.p.root, "remote", "add", "origin", origin)
         self.gh = tempfile.TemporaryDirectory()
         test.addCleanup(self.gh.cleanup)
         self.bin = os.path.join(self.gh.name, "bin")
         os.makedirs(self.bin)
+        os.symlink(shutil.which("git"), os.path.join(self.bin, "git"))
         if gh:
             path = os.path.join(self.bin, "gh")
             write(path, FAKE_GH % sys.executable)
@@ -76,10 +77,7 @@ class Audit:
         return read(path).splitlines() if os.path.exists(path) else []
 
     def env(self):
-        path = [self.bin] + os.environ.get("PATH", "").split(os.pathsep)
-        if not self.has_gh:
-            path = [d for d in path if not os.path.exists(os.path.join(d, "gh"))]
-        return self.p.env(FAKE_GH=self.gh.name, PATH=os.pathsep.join(path))
+        return self.p.env(FAKE_GH=self.gh.name, PATH=self.bin)
 
     def call(self, command, status=0):
         result = run(AUDIT, command, self.r.dir, cwd=self.p.root, env=self.env())
@@ -229,6 +227,8 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(m["carried"], {})
         self.assertEqual(m["similar"], {self.tabs: [3], self.linter: [3]})
         self.assertEqual(len(m["fileable"]), 2)
+        done, _ = self.a.finish()
+        self.assertEqual(done["drafts"][0]["similar"], {self.tabs: [3], self.linter: [3]})
 
     def test_a_block_that_does_not_parse_is_unreadable(self):
         broken = self.body.replace('{"schema_version"', '{"schema_version"oops')
@@ -349,6 +349,18 @@ class BodyTest(unittest.TestCase):
         group = {"title": "Ask @team about #12", "reason": "r", "findings": [f["id"]]}
         (title, _, _), = audit.parts(group, {f["id"]: f}, self.ENVELOPE)[0]
         self.assertEqual(title, "Ask @\u200bteam about #\u200b12")
+
+    def test_backticks_that_open_no_code_span_do_not_shield_a_mention(self):
+        self.assertEqual(audit._text("``@team` x`"), "``@\u200bteam` x`")
+        self.assertEqual(audit._text("\\`@team `"), "\\`@\u200bteam `")
+        self.assertEqual(audit._text("``a ` @b``"), "``a ` @b``")
+        self.assertEqual(audit._text("\\``@x` y"), "\\``@x` y")
+
+    def test_a_token_cut_by_the_title_limit_is_still_redacted(self):
+        token = "ghp_" + "A" * 20
+        title = audit._one_line("x" * (report.GROUP_TITLE_MAX - 10) + " " + token)
+        self.assertNotIn("ghp_", title)
+        self.assertLessEqual(len(title), report.GROUP_TITLE_MAX)
 
     def test_a_block_keeps_only_well_formed_findings(self):
         good = self.finding()

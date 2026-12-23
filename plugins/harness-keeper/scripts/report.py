@@ -438,7 +438,7 @@ def write_report(draft, cwd=None):
     _place(directory, stem + ".json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     return {"json": os.path.join(directory, stem + ".json"),
             "markdown": os.path.join(directory, stem + ".md"),
-            "id_count": len(findings), "findings": findings, "report": report}
+            "id_count": len(findings), "findings": findings}
 
 
 def latest_report(cwd=None, producer=None):
