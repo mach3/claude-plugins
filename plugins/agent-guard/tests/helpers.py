@@ -4,6 +4,7 @@ Tests that depend on git state clone an existing repository into a temporary dir
 The source is the AGENT_GUARD_TEST_SOURCE environment variable, or the repository containing these tests.
 The clone's origin is pointed at a path that does not exist, so even if a push ran it would reach nothing.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -26,11 +27,21 @@ for key in [k for k in os.environ if k.startswith("CLAUDE_PLUGIN_OPTION_")]:
 # gh reads these; the exemption asks on GH_REPO, and GH_HOST would send lookups elsewhere
 for key in ["GH_REPO", "GH_HOST"]:
     os.environ.pop(key, None)
+# The sandbox check finds the settings files through these
+for key in ["CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR"]:
+    os.environ.pop(key, None)
 
 
 def decide(command, cwd, config=None):
     result = evaluate(command, cwd, config or Config())
     return result.decision if result else "allow"
+
+
+def write_settings(directory, name, sandbox):
+    """Write a Claude Code settings file that holds only the sandbox key."""
+    os.makedirs(directory, exist_ok=True)
+    with open(os.path.join(directory, name), "w", encoding="utf-8") as f:
+        json.dump({"sandbox": sandbox}, f)
 
 
 def run_git(*args, cwd):

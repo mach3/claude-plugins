@@ -21,12 +21,13 @@ class Config:
     """
 
     def __init__(self, protected=(), disabled=(), rules=None, trust_own_issues_and_prs=False,
-                 trust_own_issues_and_prs_unrecognized=None):
+                 trust_own_issues_and_prs_unrecognized=None, sandbox_commands=()):
         self.protected = set(protected)
         self.disabled = set(disabled)
         self.rules = [r for r in (RULES if rules is None else rules) if r.category not in self.disabled]
         self.trust_own_issues_and_prs = trust_own_issues_and_prs
         self.trust_own_issues_and_prs_unrecognized = trust_own_issues_and_prs_unrecognized
+        self.sandbox_commands = set(sandbox_commands)
 
 
 def _items(value):
@@ -73,4 +74,5 @@ def load_config(env=None):
         rules=rules,
         trust_own_issues_and_prs=trust_own,
         trust_own_issues_and_prs_unrecognized=unrecognized,
+        sandbox_commands=_items(env.get(PREFIX + "SANDBOX_EXCLUDED_COMMANDS")),
     )

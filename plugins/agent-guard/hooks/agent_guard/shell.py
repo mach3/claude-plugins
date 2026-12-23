@@ -115,7 +115,7 @@ def _skip_word(command, i):
     return i
 
 
-def preprocess(command, keep_heredoc_operators=True, expanded=None):
+def preprocess(command, keep_heredoc_operators=True, expanded=None, redirections=None):
     """Read the command one character at a time, tracking quotes, and turn it into one line that is easy to check.
 
     - Remove comments (from a # at the start of a word to the end of the line)
@@ -127,6 +127,9 @@ def preprocess(command, keep_heredoc_operators=True, expanded=None):
       The operator itself (<<'EOF') stays in the line unless keep_heredoc_operators is False
     - When expanded is a list, append to it the removed text that the shell still expands: redirection targets
       and the bodies of heredocs whose delimiter is not quoted (<<EOF, but not <<'EOF')
+    - When redirections is a list, append to it an (operator, target) pair for each redirection, heredoc and
+      here-string, except those that only duplicate a file descriptor (2>&1). A here-string's target is "".
+      A heredoc whose delimiter HEREDOC does not match also appends ("<<", ""); its body stays in the line
 
     Returns: (the cleaned command string, the list of heredoc bodies that are passed to a shell)
     """
@@ -226,6 +229,8 @@ def preprocess(command, keep_heredoc_operators=True, expanded=None):
             continue
         if command.startswith("<<<", i):
             emit("<<<")
+            if redirections is not None:
+                redirections.append(("<<<", ""))
             i += 3
             continue
         if command.startswith("<<", i):
@@ -235,8 +240,12 @@ def preprocess(command, keep_heredoc_operators=True, expanded=None):
                 operator = m.group(0) if keep_heredoc_operators else " "
                 emit(operator)
                 pending.append((pos, pos + len(operator), m.group(3), m.group(1) == "-", not m.group(2)))
+                if redirections is not None:
+                    redirections.append(("<<", m.group(3)))
                 i = m.end()
                 continue
+            if redirections is not None:
+                redirections.append(("<<", ""))
         # Redirections. A numbered one such as 2>&1 counts only when the digits start a word.
         j = i
         if c.isdigit() and at_word_start():
@@ -247,14 +256,17 @@ def preprocess(command, keep_heredoc_operators=True, expanded=None):
             i = m.end()
             while i < n and command[i] in " \t":
                 i += 1
+            start = i
             if m.group(0) in (">&", "<&") and i < n and (command[i].isdigit() or command[i] == "-"):
                 while i < n and (command[i].isdigit() or command[i] == "-"):
                     i += 1
             else:
-                start = i
                 i = _skip_word(command, i)
                 if expanded is not None:
                     expanded.append(command[start:i])
+            operator, target = m.group(0), command[start:i]
+            if redirections is not None and not (operator in (">&", "<&") and target.isdigit()):
+                redirections.append((operator, target))
             emit(" ")
             continue
         emit(c)
