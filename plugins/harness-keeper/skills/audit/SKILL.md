@@ -73,10 +73,10 @@ Read the Markdown report at the `markdown` path. Report, in this order:
 6. `carried`: the findings left out because an open issue already holds them, with the issue numbers; `unreadable`: issues whose findings block could not be read, so their findings may be filed again; `too_long`: findings too long for one issue body, which are only in the report.
 7. The path of the report, and the stderr line suggesting a `.gitignore` entry when the script printed one.
 
-Then, by `mode`:
+Then, by `mode`. To show the drafts, read each draft's `md` file and show its whole text as it is, one after another; never shorten or paraphrase it.
 
-- **`github`**: name the target repository and its visibility from `target`; a `public` repository makes every filed issue public. Read each draft's `md` file and show its whole text as it is, one after another; never shorten or paraphrase it. Under each, list its `similar` issues: open issues holding a finding of the same check on the same files, which may already cover it. Then ask one question: file all these drafts as issues, or file nothing.
-- **`files`**: say that the project is not on GitHub (`reason`) and give the path of each draft's `md` file. Ask nothing.
+- **`github`**: name the target repository and its visibility from `target`; a `public` repository makes every filed issue public. Show the drafts. Under each, list its `similar` issues: open issues holding a finding of the same check on the same files, which may already cover it. Then ask one question: file all these drafts as issues, or file nothing.
+- **`files`**: say that the project is not on GitHub (`reason`). Show the drafts, each with its `md` path. Ask nothing.
 - **`disabled`**: say that nothing can be filed and why (`reason`). Ask nothing.
 
 When there are no drafts, say so and ask nothing.
