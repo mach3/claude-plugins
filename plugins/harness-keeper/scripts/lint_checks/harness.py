@@ -17,8 +17,6 @@ EXCLUDED_DIRS = (report.DATA_DIR.split("/")[-1], "worktrees")
 SHELL_INFOS = ("", "sh", "bash", "shell", "zsh", "console")
 IMPORT_HOPS = 4
 
-TOKEN = re.compile(r"(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[abposr]-|AKIA|AIza)"
-                   r"[A-Za-z0-9_\-]{8,}")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)")
 SPAN = re.compile(r"(`+)(.+?)\1")
 IMPORT = re.compile(r"(?:(?<=\s)|^)@((?:\\ |\S)+)")
@@ -40,10 +38,6 @@ ACTIONS = {
 
 class Skip(Exception):
     """Raised by a check that cannot run; the message is its coverage reason."""
-
-
-def redact(text):
-    return TOKEN.sub("<redacted>", text)
 
 
 def config_dir():
@@ -83,9 +77,9 @@ def finding(check, severity, title, locations, evidence, detail):
     return {
         "check": check, "source": "lint", "severity": severity, "kind": "defect",
         "status": "open", "title": title,
-        "locations": [{"file": f, "line": line, "quote": redact(quote)}
+        "locations": [{"file": f, "line": line, "quote": report.redact(quote)}
                       for f, line, quote in locations],
-        "evidence": redact(evidence),
+        "evidence": report.redact(evidence),
         "suggestion": {"action": ACTIONS[check], "detail": detail, "reduction_rejected": None},
         "origin": None, "derived_from": None,
     }

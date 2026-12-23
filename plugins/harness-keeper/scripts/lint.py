@@ -19,7 +19,6 @@ import sys
 # importing the checks writes __pycache__ into the installed plugin.
 sys.dont_write_bytecode = True
 
-import json  # noqa: E402
 import os  # noqa: E402
 import traceback  # noqa: E402
 
@@ -100,33 +99,9 @@ def _main(argv, cwd):
         return fail("lint built an invalid report; nothing was written")
     except OSError as e:
         return fail("cannot write the report: %s" % e)
-    counts = {s: sum(1 for x in written["findings"] if x["severity"] == s)
-              for s in report.ENUMS["severity"]}
-    try:
-        if sys.stdout is None:
-            raise OSError("stdout is closed")
-        print(json.dumps({"json": written["json"], "markdown": written["markdown"],
-                          "counts": counts}), flush=True)
-    except Exception:
-        for path in (written["json"], written["markdown"]):
-            os.remove(path)
-        raise
-    suggestion = report.gitignore_suggestion(root)
-    if suggestion:
-        try:
-            print(suggestion, file=sys.stderr)
-        except OSError:
-            pass
-    return 1 if counts["error"] else 0
+    return report.deliver({"json": written["json"], "markdown": written["markdown"],
+                           "counts": report.counts(written["findings"])}, written, root)
 
 
 if __name__ == "__main__":
-    status = main(sys.argv[1:])
-    try:
-        if sys.stdout is not None:
-            sys.stdout.flush()
-    except OSError:
-        # The interpreter flushes stdout again at exit and turns a second failure into exit
-        # status 120; pointing the descriptor at /dev/null lets status 2 stand.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    sys.exit(status)
+    report.exit_process(main(sys.argv[1:]))

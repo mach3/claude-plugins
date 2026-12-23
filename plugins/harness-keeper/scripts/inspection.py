@@ -27,7 +27,6 @@ import sys
 # importing the checks writes __pycache__ into the installed plugin.
 sys.dont_write_bytecode = True
 
-import copy  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
@@ -38,7 +37,7 @@ import traceback  # noqa: E402
 
 import report  # noqa: E402
 from lint import build_draft, fail, project_root  # noqa: E402
-from lint_checks.harness import Harness, git, inside, redact  # noqa: E402
+from lint_checks.harness import Harness, git, inside  # noqa: E402
 
 CHECKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspect_checks.md")
 FILE_CHECKS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9",
@@ -435,7 +434,7 @@ def review(run):
                     if isinstance(v, list))
 
         def new(f):
-            fid = report.finding_id(_redacted(copy.deepcopy(f)))
+            fid = report.finding_id(f)
             if fid == f["derived_from"]:
                 return True
             if fid in seen:
@@ -506,15 +505,6 @@ def _overlaps(finding, lint_places):
                for loc in finding["locations"] if loc["line"] is not None for check in others)
 
 
-def _redacted(f):
-    f["title"] = redact(f["title"])
-    f["evidence"] = redact(f["evidence"])
-    f["suggestion"]["detail"] = redact(f["suggestion"]["detail"])
-    for loc in f["locations"]:
-        loc["quote"] = redact(loc["quote"])
-    return f
-
-
 def _coverage(state, results):
     failed = [u for u in state["units"] if results[u["unit"]]["status"] != "ok"]
     out = list(state["lint"]["coverage"])
@@ -533,7 +523,9 @@ def _coverage(state, results):
     return out, [u["unit"] for u in failed]
 
 
-def finish(run):
+def merge(run):
+    """Returns (state, files, draft, extras): the inspect draft, and the extras dropped,
+    failed_units and changed_files."""
     state, files, results = review(run)
     dropped = sum(r["dropped"] for r in results.values())
     changed = sorted(rel for rel, digest in state["hashes"].items()
@@ -558,7 +550,7 @@ def finish(run):
             dropped += 1
             continue
         f["origin"] = _origin(state, files, f["locations"][0])
-        kept.append(_redacted(f))
+        kept.append(report.redact_finding(f))
     in_place = {f["derived_from"] for f in kept if f["derived_from"] == report.finding_id(f)}
     for f in lint_findings:
         if f["check"] == "C13" and verdicts.get(report.finding_id(f)) == "rejected":
@@ -568,14 +560,19 @@ def finish(run):
     scope = dict(state["lint"]["scope"], changed_during_run=changed, files_read=sorted(files_read))
     draft = {"producer": "inspect", "scope": scope, "coverage": coverage,
              "findings": lint_findings + kept}
+    return state, files, draft, {"dropped": dropped, "failed_units": failed,
+                                 "changed_files": changed}
+
+
+def finish(run):
+    state, _, draft, extras = merge(run)
     written = report.write_report(draft, cwd=state["root"])
-    visible = [f for f in report.shown(written["findings"]) if f["kind"] == "defect"]
-    counts = {s: sum(1 for f in visible if f["severity"] == s) for s in report.ENUMS["severity"]}
-    return state["root"], written, {"json": written["json"], "markdown": written["markdown"], "counts": counts,
-                     "dropped": dropped, "failed_units": failed, "changed_files": changed}
+    out = {"json": written["json"], "markdown": written["markdown"],
+           "counts": report.counts(written["findings"]), **extras}
+    return out, written, state["root"]
 
 
-def _emit(value):
+def emit(value):
     if sys.stdout is None:
         raise OSError("stdout is closed")
     print(json.dumps(value, ensure_ascii=False), flush=True)
@@ -585,51 +582,36 @@ def main(argv, cwd=None):
     if len(argv) != 2 or argv[0] not in ("prepare", "check", "finish"):
         return fail("usage: inspection.py prepare DIR | check RUN | finish RUN")
     command, path = argv
+
+    def action():
+        if command == "prepare":
+            emit(prepare(path, cwd))
+            return 0
+        if command == "check":
+            emit(check(path))
+            return 0
+        return report.deliver(*finish(path))
+
+    return guarded("inspect", command, path, action)
+
+
+def guarded(producer, command, path, action):
+    """Run action for command on the absolute path and return its exit status; each failure
+    is reported on stderr and gives 2."""
     if not os.path.isabs(path):
         return fail("%s needs an absolute path, got %r" % (command, path))
     try:
-        if command == "prepare":
-            _emit(prepare(path, cwd))
-            return 0
-        if command == "check":
-            _emit(check(path))
-            return 0
-        return _finish(path)
+        return action()
     except UsageError as e:
         return fail(str(e))
     except report.InvalidDraft as e:
         for problem in e.problems:
             print(problem, file=sys.stderr)
-        return fail("inspect built an invalid report; nothing was written")
+        return fail("%s built an invalid report; nothing was written" % producer)
     except Exception as e:
         traceback.print_exc(file=sys.stderr)
         return fail("%s stopped: %s: %s" % (command, type(e).__name__, e))
 
 
-def _finish(run):
-    root, written, out = finish(run)
-    try:
-        _emit(out)
-    except Exception:
-        for path in (written["json"], written["markdown"]):
-            os.remove(path)
-        raise
-    suggestion = report.gitignore_suggestion(root)
-    if suggestion:
-        try:
-            print(suggestion, file=sys.stderr)
-        except OSError:
-            pass
-    return 1 if out["counts"]["error"] else 0
-
-
 if __name__ == "__main__":
-    status = main(sys.argv[1:])
-    try:
-        if sys.stdout is not None:
-            sys.stdout.flush()
-    except OSError:
-        # The interpreter flushes stdout again at exit and turns a second failure into exit
-        # status 120; pointing the descriptor at /dev/null lets status 2 stand.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    sys.exit(status)
+    report.exit_process(main(sys.argv[1:]))

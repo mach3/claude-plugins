@@ -5,7 +5,9 @@ import json
 import os
 import re
 
-from .harness import SETTINGS, TOKEN, Skip, finding, git, inside
+import report
+
+from .harness import SETTINGS, Skip, finding, git, inside
 
 MIN_SESSIONS = 10
 SERVER_LISTS = ("enabledMcpjsonServers", "disabledMcpjsonServers")
@@ -221,7 +223,7 @@ def _literal_secret(key, value):
     literal = REFERENCE.sub("", value).strip()
     if not literal:
         return False
-    return bool(TOKEN.search(literal)) or (_secret_name(key) and len(literal) >= 8)
+    return bool(report.TOKEN.search(literal)) or (_secret_name(key) and len(literal) >= 8)
 
 
 def m3(h):

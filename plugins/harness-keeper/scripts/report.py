@@ -17,10 +17,12 @@ Exit codes: 0 on success; 1 for an invalid draft (one problem per stderr line,
 nothing written) or when latest finds no report; 2 for a usage error, a draft
 that cannot be read or is not JSON, or a report that cannot be written.
 
-A draft is {producer, scope, coverage, findings, groups?}. The writer adds
+A draft is {producer, scope, coverage, findings, groups?}. The writer redacts
+tokens in the findings' text and the groups' title and reason, then adds
 schema_version, generated_at, plugin_commit, repo and each finding's id; a
-finding may carry id, which must then equal the computed one. groups is written
-through unchanged.
+finding may carry id, which must then equal the computed one. A group is
+{title, reason, findings: [ids]}: one line of title, and IDs of shown defects
+that no other group holds.
 
 Callers write the draft outside the working tree (a temp directory), since a
 draft inside it makes repo.dirty true, and pass it as a literal absolute path
@@ -33,11 +35,13 @@ same (or an empty) quote they get the same ID, and the draft is rejected unless
 the two findings are otherwise identical, in which case they are merged.
 """
 import argparse
+import copy
 import datetime
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,6 +65,38 @@ ENUMS = {
 CHECK = re.compile(r"^[A-Z]+[0-9]+$")
 STEM = re.compile(r"^(\d{8}T\d{6}Z)(?:-([2-9]|[1-9][0-9]+))?$")
 SHA12 = re.compile(r"^[0-9a-f]{12}$")
+TOKEN = re.compile(r"(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[abposr]-|AKIA|AIza)"
+                   r"[A-Za-z0-9_\-]{8,}")
+GROUP_TITLE_MAX = 256
+
+
+def redact(text):
+    return TOKEN.sub("<redacted>", text)
+
+
+def _redacted(value):
+    return redact(value) if isinstance(value, str) else value
+
+
+def redact_finding(f):
+    """Redact a finding's free text in place and return it; fields of the wrong type are left
+    for validation to report."""
+    if not isinstance(f, dict):
+        return f
+    for key in ("title", "evidence"):
+        if key in f:
+            f[key] = _redacted(f[key])
+    s = f.get("suggestion")
+    if isinstance(s, dict):
+        for key in ("detail", "reduction_rejected"):
+            if key in s:
+                s[key] = _redacted(s[key])
+    locations = f.get("locations")
+    if isinstance(locations, list):
+        for loc in locations:
+            if isinstance(loc, dict) and "quote" in loc:
+                loc["quote"] = _redacted(loc["quote"])
+    return f
 
 
 def _stem(base, n):
@@ -89,7 +125,8 @@ def normalize_file(path):
 
 
 def finding_id(finding):
-    pairs = sorted({(normalize_file(loc["file"]), normalize_quote(loc["quote"]))
+    """The ID write_report gives finding, whether or not its quotes are redacted yet."""
+    pairs = sorted({(normalize_file(loc["file"]), normalize_quote(redact(loc["quote"])))
                     for loc in finding["locations"]})
     key = json.dumps([finding["check"], [list(p) for p in pairs]], ensure_ascii=False,
                      sort_keys=True, separators=(",", ":"))
@@ -97,7 +134,26 @@ def finding_id(finding):
 
 
 def validate(draft):
-    return _check(draft)[0]
+    return prepare(draft)[0]
+
+
+def prepare(draft):
+    """Redact a copy of draft and check it, as write_report does. Returns (problems, findings,
+    redacted draft); findings are the merged, normalized findings with their IDs."""
+    if not isinstance(draft, dict):
+        return ["draft: must be a JSON object"], [], draft
+    draft = copy.deepcopy(draft)
+    if isinstance(draft.get("findings"), list):
+        for f in draft["findings"]:
+            redact_finding(f)
+    if isinstance(draft.get("groups"), list):
+        for g in draft["groups"]:
+            if isinstance(g, dict):
+                for key in ("title", "reason"):
+                    if key in g:
+                        g[key] = _redacted(g[key])
+    problems, findings = _check(draft)
+    return problems, findings, draft
 
 
 def is_text(value):
@@ -217,8 +273,10 @@ def _check(draft):
     problems = _field("producer", draft.get("producer"), "producer")
     problems += _field("scope", draft.get("scope"), "object")
     problems += _check_coverage(draft.get("coverage"))
-    if not isinstance(draft.get("groups", []), list):
+    groups = draft.get("groups", [])
+    if not isinstance(groups, list):
         problems.append("groups: must be a list")
+        groups = []
     raw = draft.get("findings")
     if not isinstance(raw, list):
         problems.append("findings: must be a list")
@@ -250,7 +308,40 @@ def _check(draft):
             if _loc_key(loc) not in seen:
                 kept["locations"].append(loc)
                 seen.add(_loc_key(loc))
-    return problems, merged
+    return problems + _check_groups(groups, merged), merged
+
+
+def is_title(value):
+    return is_text(value) and value.splitlines() == [value] and len(value) <= GROUP_TITLE_MAX
+
+
+def _check_groups(groups, findings):
+    groupable = {f["id"] for f in shown_defects(findings)}
+    problems, holder = [], {}
+    for i, g in enumerate(groups):
+        where = "groups[%d]" % i
+        if not isinstance(g, dict):
+            problems.append("%s: must be an object" % where)
+            continue
+        if not is_title(g.get("title")):
+            problems.append("%s.title: must be one non-empty line of at most %d characters"
+                            % (where, GROUP_TITLE_MAX))
+        if not is_text(g.get("reason")):
+            problems.append("%s.reason: must be a non-empty string" % where)
+        ids = g.get("findings")
+        if not isinstance(ids, list) or not ids or not all(isinstance(x, str) for x in ids):
+            problems.append("%s.findings: must be a non-empty list of finding IDs" % where)
+            continue
+        for fid in ids:
+            if fid not in groupable:
+                problems.append("%s.findings: %s is not a shown defect of this report"
+                                % (where, fid))
+            elif fid in holder:
+                problems.append("%s.findings: %s is already in groups[%d]"
+                                % (where, fid, holder[fid]))
+            else:
+                holder[fid] = i
+    return problems
 
 
 def git_env():
@@ -317,7 +408,7 @@ def _now():
 
 
 def write_report(draft, cwd=None):
-    problems, findings = _check(draft)
+    problems, findings, draft = prepare(draft)
     if problems:
         raise InvalidDraft(problems)
     root, in_git = reports_root(cwd)
@@ -347,7 +438,7 @@ def write_report(draft, cwd=None):
     _place(directory, stem + ".json", json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     return {"json": os.path.join(directory, stem + ".json"),
             "markdown": os.path.join(directory, stem + ".md"),
-            "id_count": len(findings), "findings": findings}
+            "id_count": len(findings), "findings": findings, "report": report}
 
 
 def latest_report(cwd=None, producer=None):
@@ -390,11 +481,46 @@ def gitignore_suggestion(cwd=None):
             "reports out of commits" % (REPORTS_DIR, DATA_DIR))
 
 
+def deliver(out, written, root, also=()):
+    """Print out as the result on stdout, then the .gitignore suggestion on stderr, and return
+    the exit status: 1 when out["counts"] shows an error finding, else 0. When stdout cannot
+    take the result, remove the written pair and the directories in also, and re-raise: a
+    caller that got no result must not find a report it was never told about."""
+    try:
+        if sys.stdout is None:
+            raise OSError("stdout is closed")
+        print(json.dumps(out, ensure_ascii=False), flush=True)
+    except Exception:
+        for path in (written["json"], written["markdown"]):
+            os.remove(path)
+        for path in also:
+            shutil.rmtree(path, ignore_errors=True)
+        raise
+    suggestion = gitignore_suggestion(root)
+    if suggestion:
+        try:
+            print(suggestion, file=sys.stderr)
+        except OSError:
+            pass
+    return 1 if out["counts"]["error"] else 0
+
+
+def exit_process(status):
+    try:
+        if sys.stdout is not None:
+            sys.stdout.flush()
+    except OSError:
+        # The interpreter flushes stdout again at exit and turns a second failure into exit
+        # status 120; pointing the descriptor at /dev/null lets status stand.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    sys.exit(status)
+
+
 def _cell(text):
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
-def _render_finding(lines, f):
+def render_finding(lines, f):
     lines += ["#### %s: %s" % (f["id"], _cell(f["title"])), ""]
     for loc in f["locations"]:
         where = loc["file"] if loc.get("line") is None else "%s:%d" % (loc["file"], loc["line"])
@@ -407,6 +533,16 @@ def _render_finding(lines, f):
     if s.get("reduction_rejected"):
         lines.append("- Why not reduce: %s" % _cell(s["reduction_rejected"]))
     lines.append("")
+
+
+def shown_defects(findings):
+    return [f for f in shown(findings) if f["kind"] == "defect"]
+
+
+def counts(findings):
+    """Severity counts of the defects a report shows; findings carry their id."""
+    visible = shown_defects(findings)
+    return {s: sum(1 for f in visible if f["severity"] == s) for s in ENUMS["severity"]}
 
 
 def shown(findings):
@@ -449,6 +585,11 @@ def render_markdown(report):
             lines += ["| %s | %s | %s |" % (c["check"], c["status"], _cell(c["reason"]))
                       for c in others]
             lines.append("")
+    unavailable = (report.get("scope") or {}).get("unavailable")
+    if isinstance(unavailable, dict) and unavailable:
+        lines += ["Not available: %s (%s)" % (_cell(name), _cell(reason))
+                  for name, reason in sorted(unavailable.items())]
+        lines.append("")
     lines += ["## Findings", ""]
     if not defects:
         lines += ["None.", ""]
@@ -456,12 +597,12 @@ def render_markdown(report):
         if items:
             lines += ["### %s" % severity.capitalize(), ""]
             for f in items:
-                _render_finding(lines, f)
+                render_finding(lines, f)
     lines += ["## Ablate candidates", ""]
     if not ablate:
         lines += ["None.", ""]
     for f in ablate:
-        _render_finding(lines, f)
+        render_finding(lines, f)
     lines += ["## Rejected", "", "%d candidates rejected." % len(rejected)]
     return "\n".join(lines) + "\n"
 
