@@ -57,6 +57,16 @@ def build_draft(harness):
     }
 
 
+def project_root(cwd=None):
+    """(root, in_git) of the project layer to check; ValueError when the root's .claude is the
+    user's config directory."""
+    root, in_git = report.reports_root(cwd)
+    project_config = os.path.realpath(os.path.join(root, ".claude"))
+    if project_config == config_dir():
+        raise ValueError("%s is the user's config directory" % project_config)
+    return root, in_git
+
+
 def fail(message):
     print("harness-keeper: %s" % message, file=sys.stderr)
     return 2
@@ -73,11 +83,10 @@ def main(argv, cwd=None):
 def _main(argv, cwd):
     if argv:
         return fail("lint takes no arguments (usage: lint.py)")
-    root, in_git = report.reports_root(cwd)
-    project_config = os.path.realpath(os.path.join(root, ".claude"))
-    if project_config == config_dir():
-        return fail("%s is the user's config directory; lint checks a project layer only"
-                    % project_config)
+    try:
+        root, in_git = project_root(cwd)
+    except ValueError as e:
+        return fail("%s; lint checks a project layer only" % e)
     try:
         harness = Harness(root, in_git)
     except OSError as e:

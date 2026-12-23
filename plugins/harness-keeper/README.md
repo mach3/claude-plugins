@@ -15,7 +15,7 @@ Requires Python 3.9 or later (standard library only). git is optional: outside a
 
 ## Status
 
-v1 is in progress. This version has `lint`. `inspect` and `audit` follow; the design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
+v1 is in progress. This version has `lint` and `inspect`. `audit` follows; the design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
 
 ## Skills
 
@@ -35,6 +35,21 @@ Commands and paths are read from code spans and shell code blocks only. A rule t
 
 `scripts/lint.py` takes no arguments and exits 0 when the report has no `error` finding, 1 when it has one, and 2 when no report was written.
 
+### `/harness-keeper:inspect`
+
+Runs lint's checks, then has read-only subagents judge the harness, and writes one report holding both. The judges are the plugin's `inspector` agent, which has only Read, Grep and Glob, so the harness cannot change through them; their findings quote the lines they rest on, and `scripts/inspection.py` throws away any quote that does not occur in its file word for word.
+
+| Checks | What they find |
+|---|---|
+| C1–C9 | Per file: contradictions, dangling references, missing preconditions, examples that break the rules, rules without a reason, patchwork from retrospectives, bulk that belongs elsewhere; over-emphasis (C7) and text the code already says (C9) as `ablate` candidates |
+| C18–C22 | Per file: processing a script should do, prose a hook or permission already enforces, rules stacked on one failure in git history, just-in-case rules (`ablate` candidates), confirmations for reversible actions |
+| C10–C15, C23 | Across files: descriptions and tool lists that do not match the body, conflicts with CLAUDE.md or settings, lint's C13 candidates confirmed or rejected, overlapping skills, hand-offs without a format, old and new versions side by side |
+| D4, D5, P3, P4, P8 | Frameworks and conventions the code does not use, allows for unused commands, allows that bypass a deny, hooks that fail open |
+
+Severity and kind are fixed per check, not chosen by the judge. Each finding's `origin` names the commit that introduced its first quote and the pull request that merged it, or is `null` when git cannot trace it. Suggestions try `remove`, `merge`, `move` or `scriptify` and `rewrite` before `add`, and every `add` says why nothing smaller works.
+
+`scripts/inspection.py` runs in three steps: `prepare DIR` writes a run directory with one prompt per unit, `check RUN` validates the judges' replies so a unit can be sent back once, and `finish RUN` writes the report. `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
+
 ## Reports
 
 Each run writes one report as a JSON and Markdown pair, named by its UTC time, under `.claude/harness-keeper/reports/` of the git toplevel. A linked worktree keeps its own reports, which go away with it. The Markdown shows, in order: summary counts, coverage (which checks ran, and why the others did not), findings by severity, `ablate` candidates, and the number of rejected candidates.
@@ -51,6 +66,7 @@ The plugin never edits `.gitignore`. When the reports directory is not ignored, 
 |---|---|
 | `scripts/report.py` | Validates a draft report, gives each finding a stable ID, writes the pair, and finds the latest report (`write`, `latest`) |
 | `scripts/lint.py` | Runs the checks in `scripts/lint_checks/` and writes a `lint` report |
+| `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; the checks the judges apply are in `scripts/inspect_checks.md` |
 
 The plugin's PreToolUse hook lets a skill run its own scripts without a permission prompt in later turns.
 
