@@ -163,7 +163,7 @@ The check acts on a call that runs one of the listed commands when the settings 
 | `( gh … )`, `{ gh …; }`, `if` / `for` / `while` | one Bash call per command |
 | `command gh …`, `/path/to/gh …` without an entry for that path | the bare name |
 
-Not denied: a listed command that appears only inside a command substitution (`curl -H "… $(gh auth token)"`), `gh auth token` itself, which works inside the sandbox, and a call with `dangerouslyDisableSandbox` where `sandbox.allowUnsandboxedCommands` permits it. A call this check cannot read is let through, and so is one with an array literal, a glob group such as `!(a|b)`, a function definition or a `case`.
+Not denied: a listed command that appears only inside a command substitution (`curl -H "… $(gh auth token)"`), `gh auth token` itself, which works inside the sandbox, and a call with `dangerouslyDisableSandbox` where `sandbox.allowUnsandboxedCommands` permits it. Operators inside a parameter expansion (`${url%%&*}`) do not keep a call inside the sandbox either. A call this check cannot read is let through, and so is one with an array literal, a glob group such as `!(a|b)`, a function definition, a `case` or an unclosed `[[`.
 
 ## Limitations
 

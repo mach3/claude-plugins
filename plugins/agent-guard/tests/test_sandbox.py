@@ -1,6 +1,7 @@
 """Tests for the check that denies calls kept inside the sandbox (sandbox.py)."""
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -59,7 +60,7 @@ class CheckTestCase(SettingsDirs, unittest.TestCase):
 
 
 class MeasuredFormsTest(CheckTestCase):
-    """The forms measured on Claude Code 2.1.357 (the table in the README)."""
+    """The forms measured on Claude Code 2.1.357."""
 
     def test_forms_that_leave_the_sandbox(self):
         self.assertNotDenied([
@@ -127,8 +128,15 @@ class JudgementTest(CheckTestCase):
         self.assertNotDenied([
             'tools=(gh jq); echo "${tools[@]}"', "[[ $x =~ ^(gh|jq)$ ]] && echo y",
             "[[ $x =~ jq|gh ]] && echo y", "[[ $x == a || gh == $x ]]", "ls !(gh|jq)", "ls plugins/(gh|jq)",
+            "f() { gh pr list; }", "f () { gh pr list; }", "function f {\ngh pr list\n}",
             "case $x in jq) echo a;; gh) echo b;; esac", "x=$(case $y in a) gh pr list;; esac)",
         ])
+
+    def test_unclosed_test_expression(self):
+        self.assertNotDenied(["[[ -n $x\ngh pr list | cat"])
+        start = time.monotonic()
+        self.assertTrue(self.reason("gh api x " + "[[ " * 30000) is None)
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_text_of_a_heredoc_with_an_unusual_delimiter(self):
         self.assertNotDenied([
@@ -228,6 +236,12 @@ class SettingsTest(SettingsDirs, unittest.TestCase):
         self.assertEqual(load_settings(self.project), (False, ("b", "a"), True))
         self.write_project({"enabled": True, "excludedCommands": ["c"]})
         self.assertEqual(load_settings(self.project), (True, ("c", "b", "a"), True))
+
+    def test_user_file_is_in_the_home_directory_by_default(self):
+        write_settings(os.path.join(self.user, ".claude"), "settings.json", {"enabled": True})
+        with mock.patch.dict(os.environ, {"HOME": self.user}):
+            del os.environ["CLAUDE_CONFIG_DIR"]
+            self.assertTrue(load_settings(self.project).enabled)
 
     def test_user_false_overrides_project_true(self):
         write_settings(self.user, "settings.json", {"allowUnsandboxedCommands": False})

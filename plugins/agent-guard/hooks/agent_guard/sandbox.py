@@ -21,7 +21,9 @@ from .shell import DIR_CHANGERS, ENV_ASSIGNMENT, HEREDOC, KEYWORDS, WORD_BREAK, 
 OPERATOR_ARGUMENT = re.compile(r"""(["'])[;&|()]*\1|\\[;&|()]""")
 PLACEHOLDER = "_"
 PARAMETER_EXPANSION = re.compile(r"\$\{[^{}()\s'\"`$\\]*\}")
+TEST_OPENER = re.compile(r"\[\[\s")
 TEST_EXPRESSION = re.compile(r"\[\[\s.*?\s\]\]", re.DOTALL)
+FUNCTION_PARENTHESES = re.compile(r"\(\s*\)")
 CASE_WORD = re.compile(r"\bcase\s")
 DURATION = re.compile(r"^[0-9.]+[smhd]?$")
 # Wrappers that Claude Code looks through when they have no options of their own
@@ -70,17 +72,19 @@ def check(command, cwd, config, disable_sandbox):
     """Return a deny Decision when the call has to be rewritten to leave the sandbox, otherwise None."""
     if not config.sandbox_commands or "sandbox" in config.disabled:
         return None
+    if not any(name in command for name in config.sandbox_commands):
+        return None
     redirections = []
     text = PARAMETER_EXPANSION.sub(PLACEHOLDER, command)
     text, _ = preprocess(text, keep_heredoc_operators=False, redirections=redirections)
     if ("<<", "") in redirections:
         return None
     try:
-        text, has_subshell, has_expansion = _mask_substitutions_and_operators(text)
+        text, shape_causes = _mask_substitutions_and_operators(text)
         segments = list(split_segments(text))
     except (ValueError, RecursionError):
         return None
-    if any(_strip_prefix(seg)[:1] == ["case"] for seg in segments):
+    if any(_strip_prefix(seg)[:1] in (["case"], ["function"]) for seg in segments):
         return None
     if not any(_listed(_strip_prefix(seg), config.sandbox_commands) for seg in segments):
         return None
@@ -94,10 +98,9 @@ def check(command, cwd, config, disable_sandbox):
         return None
     if redirections:
         causes.add("redirection")
-    if has_expansion or "`" in command or "$(" in command:
+    if "`" in command or "$(" in command:
         causes.add("substitution")
-    if has_subshell:
-        causes.add("grouping")
+    causes |= shape_causes
     return Decision("deny", _reason(names, causes)) if causes else None
 
 
@@ -139,8 +142,7 @@ def _reason(names, causes):
 
 
 def _strip_prefix(seg):
-    """Remove what Claude Code looks through before a command. Unlike shell.strip_prefix, stop at anything whose
-    effect on the sandbox is not known (sudo, env -u, ...)."""
+    """Unlike shell.strip_prefix, stop at anything whose effect on the sandbox is not known (sudo, env -u, ...)."""
     while seg:
         following = seg[1] if len(seg) > 1 else ""
         if seg[0] in KEYWORDS or ENV_ASSIGNMENT.match(seg[0]):
@@ -183,20 +185,25 @@ def _entry_pattern(entry):
 
 def _mask_substitutions_and_operators(text):
     out = []
-    in_double = has_subshell = has_expansion = False
+    causes = set()
+    in_double = False
     i = 0
     while i < len(text):
         c = text[i]
         end = i + 1
         argument = None if in_double else OPERATOR_ARGUMENT.match(text, i)
-        test = None if in_double or text[i - 1:i] not in WORD_BREAK else TEST_EXPRESSION.match(text, i)
+        test = None
+        if not in_double and text[i - 1:i] in WORD_BREAK and TEST_OPENER.match(text, i):
+            test = TEST_EXPRESSION.match(text, i)
+            if not test:
+                raise ValueError("a [[ without its ]]")
         replace = bool(argument or test)
         if replace:
             end = (argument or test).end()
         elif c == "\\":
             end = i + 2
         elif c == "`" or text.startswith("$(", i) or (not in_double and text.startswith(("<(", ">("), i)):
-            has_expansion = has_expansion or c in "<>"
+            causes.add("substitution")
             end = _skip_backticks(text, i + 1) if c == "`" else _skip_substitution(text, i + 2)
             replace = True
             if end is None:
@@ -208,14 +215,14 @@ def _mask_substitutions_and_operators(text):
             close = text.find("'", i + 1)
             end = len(text) if close < 0 else close + 1
         elif c == "(" and not in_double:
-            if text[i - 1:i] not in WORD_BREAK:
+            if text[i - 1:i] not in WORD_BREAK or FUNCTION_PARENTHESES.match(text, i):
                 raise ValueError("an array, a glob or a function definition")
-            has_subshell = True
+            causes.add("grouping")
         elif not in_double and text.startswith(("$'", '$"'), i):
-            has_expansion = True
+            causes.add("substitution")
         out.append(PLACEHOLDER if replace else text[i:end])
         i = end
-    return "".join(out), has_subshell, has_expansion
+    return "".join(out), causes
 
 
 def _skip_backticks(text, i):
@@ -286,7 +293,8 @@ def load_settings(project_dir):
     main_checkout = _main_checkout(project_dir)
     user = _read_sandbox(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"),
                                       "settings.json"))
-    # In a worktree, Claude Code uses the local file of the main checkout.
+    # In a worktree, Claude Code uses the local file of the main checkout. It also reads one that a version before
+    # 2.1.211 left in the starting directory; the main checkout's wins for a single value.
     files = [_read_sandbox(os.path.join(root, ".claude", name)) for root, name in (
         (main_checkout, "settings.local.json"),
         (project_dir, "settings.local.json"),
