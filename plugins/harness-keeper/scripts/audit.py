@@ -319,8 +319,10 @@ def _finding_lines(f):
              "- Check: %s (%s)" % (f["check"], f["severity"])]
     for loc in f["locations"]:
         where = loc["file"] if loc.get("line") is None else "%s:%d" % (loc["file"], loc["line"])
-        fence = _fence(loc["quote"])
-        lines += ["- Location: %s" % _text(where), "", fence, loc["quote"], fence, ""]
+        lines += ["- Location: %s" % _text(where), ""]
+        if loc["quote"]:
+            fence = _fence(loc["quote"])
+            lines += [fence, loc["quote"], fence, ""]
     s = f["suggestion"]
     lines += ["- Evidence: %s" % _text(f["evidence"]),
               "- Suggestion (%s): %s" % (s["action"], _text(s["detail"]))]
