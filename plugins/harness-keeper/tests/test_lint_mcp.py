@@ -3,7 +3,7 @@ import os
 import re
 import unittest
 
-from helpers import Project, coverage, git, of, quotes
+from helpers import SECRET, Project, coverage, git, of, quotes, report_without_secret
 
 MCP = json.dumps({"mcpServers": {"used": {"command": "u"}, "idle": {"command": "i"},
                                   "off": {"command": "o"}}})
@@ -221,6 +221,43 @@ class M3Test(unittest.TestCase):
         self.assertEqual(quotes(p.report(self), "M3"), [
             "env.AWSSecretKey", "env.GITHUB_TOKEN2", "env.NGROK_AUTHTOKEN", "env.PGPASSWORD",
             "mcpServers.x.headers.X-API-Key"])
+
+    def authorization(self, *values, header="Authorization"):
+        p = project(self, {".mcp.json": json.dumps({"mcpServers": {
+            "s%d" % i: {"command": "x", "headers": {header: v}}
+            for i, v in enumerate(values)}})})
+        return quotes(p.report(self), "M3")
+
+    def test_literal_authorization_headers_are_secrets(self):
+        self.assertEqual(
+            self.authorization("Bearer hunter2hunter2", "GenieKey hunter2hunter2",
+                               "hunter2hunter2", "Token ${K} " + self.SECRET),
+            ["mcpServers.s%d.headers.Authorization" % i for i in range(4)])
+        self.assertEqual(self.authorization("Basic hunter2hunter2", header="proxy-authorization"),
+                         ["mcpServers.s0.headers.proxy-authorization"])
+
+    def test_authorization_headers_with_a_reference_are_not_secrets(self):
+        self.assertEqual(self.authorization("GenieKey ${K}", 'Token token="${K}"',
+                                            "GenieKey $TOKEN"), [])
+
+    def test_the_default_of_a_reference_is_a_literal(self):
+        r = report_without_secret(self, {".mcp.json": json.dumps({"mcpServers": {"x": {
+            "command": "x",
+            "env": {"API_TOKEN": "${T:-%s}" % SECRET, "OTHER": "${T:-ghp_abcdefghijklmnop1234}",
+                    "A_TOKEN": "${T:-}", "B_TOKEN": "${T:-${FALLBACK_TOKEN}}",
+                    "URL": "${URL:-http://localhost:3000}"},
+            "headers": {"Authorization": "Bearer ${T:-%s}" % SECRET,
+                        "Proxy-Authorization": "GenieKey ${T:-}"}}}})})
+        self.assertEqual(sorted(quotes(r, "M3")),
+                         ["mcpServers.x.env.API_TOKEN", "mcpServers.x.env.OTHER",
+                          "mcpServers.x.headers.Authorization"])
+
+    def test_a_literal_secret_in_local_settings_is_a_warning(self):
+        r = report_without_secret(self, {".claude/settings.local.json": json.dumps(
+            {"env": {"DB_PASSWORD": SECRET}})})
+        [f] = of(r, "M3")
+        self.assertEqual((f["severity"], f["locations"][0]["quote"]),
+                         ("warning", "env.DB_PASSWORD"))
 
     def test_a_path_or_directory_of_a_key_is_not_a_secret(self):
         p = project(self, {".claude/settings.json": json.dumps({"env": {
