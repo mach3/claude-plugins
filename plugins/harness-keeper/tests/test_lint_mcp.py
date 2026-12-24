@@ -3,7 +3,7 @@ import os
 import re
 import unittest
 
-from helpers import Project, coverage, git, of, quotes
+from helpers import SECRET, Project, coverage, git, of, quotes, report_without_secret
 
 MCP = json.dumps({"mcpServers": {"used": {"command": "u"}, "idle": {"command": "i"},
                                   "off": {"command": "o"}}})
@@ -178,17 +178,17 @@ class M2Test(unittest.TestCase):
 
 
 class M3Test(unittest.TestCase):
-    SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
+    KNOWN_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
 
     def test_literal_secrets_are_errors_and_never_shown(self):
         p = project(self, {
             ".mcp.json": json.dumps({"mcpServers": {
-                "gh": {"command": "x", "env": {"GITHUB_TOKEN": self.SECRET}},
+                "gh": {"command": "x", "env": {"GITHUB_TOKEN": self.KNOWN_TOKEN}},
                 "db": {"command": "x", "env": {"DB_PASSWORD": "hunter2hunter2"},
-                       "headers": {"Authorization": "Bearer " + self.SECRET}}}}),
+                       "headers": {"Authorization": "Bearer " + self.KNOWN_TOKEN}}}}),
             ".claude/settings.json": json.dumps({
                 "env": {"API_KEY": "abcdefgh12"},
-                "permissions": {"allow": ["Bash(curl -H 'Authorization: %s':*)" % self.SECRET]}}),
+                "permissions": {"allow": ["Bash(curl -H 'Authorization: %s':*)" % self.KNOWN_TOKEN]}}),
         })
         code, out, _ = p.lint()
         self.assertEqual(code, 1)
@@ -201,7 +201,7 @@ class M3Test(unittest.TestCase):
             "env.API_KEY", "mcpServers.db.env.DB_PASSWORD", "mcpServers.db.headers.Authorization",
             "mcpServers.gh.env.GITHUB_TOKEN"])
         self.assertEqual({f["severity"] for f in of(r, "M3")}, {"error"})
-        self.assertNotIn(self.SECRET, raw)
+        self.assertNotIn(self.KNOWN_TOKEN, raw)
         self.assertNotIn("hunter2", raw)
         self.assertNotIn("abcdefgh12", raw)
 
@@ -221,6 +221,43 @@ class M3Test(unittest.TestCase):
         self.assertEqual(quotes(p.report(self), "M3"), [
             "env.AWSSecretKey", "env.GITHUB_TOKEN2", "env.NGROK_AUTHTOKEN", "env.PGPASSWORD",
             "mcpServers.x.headers.X-API-Key"])
+
+    def authorization(self, *values, header="Authorization"):
+        p = project(self, {".mcp.json": json.dumps({"mcpServers": {
+            "s%d" % i: {"command": "x", "headers": {header: v}}
+            for i, v in enumerate(values)}})})
+        return quotes(p.report(self), "M3")
+
+    def test_literal_authorization_headers_are_secrets(self):
+        self.assertEqual(
+            self.authorization("Bearer hunter2hunter2", "GenieKey hunter2hunter2",
+                               "hunter2hunter2", "Token ${K} " + self.KNOWN_TOKEN),
+            ["mcpServers.s%d.headers.Authorization" % i for i in range(4)])
+        self.assertEqual(self.authorization("Basic hunter2hunter2", header="proxy-authorization"),
+                         ["mcpServers.s0.headers.proxy-authorization"])
+
+    def test_authorization_headers_with_a_reference_are_not_secrets(self):
+        self.assertEqual(self.authorization("GenieKey ${K}", 'Token token="${K}"',
+                                            "GenieKey $TOKEN"), [])
+
+    def test_the_default_of_a_reference_is_a_literal(self):
+        r = report_without_secret(self, {".mcp.json": json.dumps({"mcpServers": {"x": {
+            "command": "x",
+            "env": {"API_TOKEN": "${T:-%s}" % SECRET, "OTHER": "${T:-ghp_abcdefghijklmnop1234}",
+                    "A_TOKEN": "${T:-}", "B_TOKEN": "${T:-${FALLBACK_TOKEN}}",
+                    "URL": "${URL:-http://localhost:3000}"},
+            "headers": {"Authorization": "Bearer ${T:-%s}" % SECRET,
+                        "Proxy-Authorization": "GenieKey ${T:-}"}}}})})
+        self.assertEqual(sorted(quotes(r, "M3")),
+                         ["mcpServers.x.env.API_TOKEN", "mcpServers.x.env.OTHER",
+                          "mcpServers.x.headers.Authorization"])
+
+    def test_a_literal_secret_in_local_settings_is_a_warning(self):
+        files = {".claude/settings.local.json": json.dumps({"env": {"DB_PASSWORD": SECRET}})}
+        self.assertEqual(project(self, files).lint()[0], 0)
+        [f] = of(report_without_secret(self, files), "M3")
+        self.assertEqual((f["severity"], f["locations"][0]["quote"]),
+                         ("warning", "env.DB_PASSWORD"))
 
     def test_a_path_or_directory_of_a_key_is_not_a_secret(self):
         p = project(self, {".claude/settings.json": json.dumps({"env": {

@@ -328,6 +328,11 @@ class BodyTest(unittest.TestCase):
             self.assertEqual(report.check_finding("f", items[0]), [])
             self.assertEqual(report.finding_id(items[0]), f["id"])
 
+    def test_an_empty_quote_has_no_fence(self):
+        f = self.finding(locations=[{"file": "a.json", "line": 3, "quote": ""}])
+        body = audit.issue_body("Reason", [f], self.ENVELOPE)
+        self.assertNotIn("```", body.split("<details>")[0])
+
     def test_text_outside_fences_cannot_mention_or_close_the_block(self):
         body = audit.issue_body("Reason @x", [self.finding()], self.ENVELOPE)
         fence = "`````\nRun ```` x ```` & </details> @here\n`````"

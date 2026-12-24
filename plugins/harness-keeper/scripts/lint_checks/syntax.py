@@ -7,8 +7,7 @@ from urllib.parse import unquote
 
 import report
 
-from .harness import (AGENT, COMMAND, SETTINGS, SKILL, finding, join_path, json_quote,
-                      load_json)
+from .harness import AGENT, COMMAND, SETTINGS, SKILL, finding, join_path, load_json
 
 SCHEMA = os.path.join(report.PLUGIN_ROOT, "schemas", "claude-code-settings.json")
 
@@ -37,15 +36,14 @@ def s1(h):
     for rel, parsed in sorted(h.json.items()):
         if parsed.state == "ok":
             continue
-        line = parsed.line
-        text = h.text[rel].split("\n")[line - 1].strip() if line else ""
         if parsed.state == "trailing":
-            out.append(finding("S1", "warning", "JSON has trailing commas", [(rel, line, text)],
+            out.append(finding("S1", "warning", "JSON has trailing commas", [(rel, parsed.line, "")],
                                "%s parses only once trailing commas are removed." % rel,
                                "Remove the trailing commas so any JSON parser reads it."))
         else:
-            out.append(finding("S1", "error", "JSON does not parse", [(rel, line, text)],
-                               "%s is not valid JSON." % rel, "Fix the syntax at the quoted line."))
+            out.append(finding("S1", "error", "JSON does not parse", [(rel, parsed.line, "")],
+                               "%s is not valid JSON: %s." % (rel, parsed.message),
+                               "Fix the syntax near the reported line."))
     return out
 
 
@@ -85,28 +83,27 @@ def validate(value, node, path, top=False):
     if not isinstance(node, dict):
         return []
     if node.get("not") == {}:
-        return [("warning", json_quote(path, value), "no value is allowed here")]
+        return [("warning", path, "no value is allowed here")]
     if "anyOf" in node:
         for branch in node["anyOf"]:
             if not validate(value, branch, path):
                 break
         else:
-            return [("warning", json_quote(path, value), "matches none of the allowed forms")]
+            return [("warning", path, "matches none of the allowed forms")]
     types = node.get("type")
     if types is not None:
         names = types if isinstance(types, list) else [types]
         if not any(TYPES.get(t, lambda v: True)(value) for t in names):
-            return [("error", json_quote(path, value), "must be %s" % " or ".join(names))]
+            return [("error", path, "must be %s" % " or ".join(names))]
     problems = []
     if "enum" in node and value not in node["enum"]:
-        problems.append(("warning", json_quote(path, value), "is not one of the known values"))
+        problems.append(("warning", path, "is not one of the known values"))
     if "const" in node and value != node["const"]:
-        problems.append(("warning", json_quote(path, value), "must be %r" % (node["const"],)))
+        problems.append(("warning", path, "must be %r" % (node["const"],)))
     if "pattern" in node and isinstance(value, str):
         try:
             if not re.search(node["pattern"], value):
-                problems.append(("warning", json_quote(path, value),
-                                 "does not match the expected form"))
+                problems.append(("warning", path, "does not match the expected form"))
         except re.error:
             pass
     if isinstance(value, dict):
@@ -124,8 +121,8 @@ def validate(value, node, path, top=False):
             elif isinstance(extra, dict):
                 problems += validate(item, extra, where)
     if isinstance(value, list) and isinstance(node.get("items"), dict):
-        for item in value:
-            problems += validate(item, node["items"], path)
+        for i, item in enumerate(value):
+            problems += validate(item, node["items"], join_path(path, i))
     return problems
 
 
@@ -138,14 +135,14 @@ def s2(h):
         seen = set()
         problems = validate(value, schema(), "", top=True)
         for severity, quote, message in sorted(problems, key=lambda p: p[0] != "error"):
-            if report.normalize_quote(quote) in seen:
-                continue
-            seen.add(report.normalize_quote(quote))
-            out.append(finding(
+            f = finding(
                 "S2", severity, "Setting does not match the settings schema", [(rel, None, quote)],
                 "In the bundled schemastore snapshot, the quoted setting %s." % message,
                 "Correct the setting, or remove it if Claude Code no longer uses it. "
-                "An unknown key may be newer than the snapshot."))
+                "An unknown key may be newer than the snapshot.")
+            if report.finding_id(f) not in seen:
+                seen.add(report.finding_id(f))
+                out.append(f)
     return out
 
 

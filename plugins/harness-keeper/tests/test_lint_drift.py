@@ -67,8 +67,97 @@ class D1Test(unittest.TestCase):
                         "package.json": PACKAGE, "Makefile": "build:\n\ttrue\n"})
         self.assertEqual(of(r, "D1"), [])
 
+    def test_a_makefile_with_a_default_rule_is_not_judged(self):
+        r = lint(self, {"CLAUDE.md": "`make deploy`\n",
+                        "Makefile": "build:\n\ttrue\n.DEFAULT:\n\ttrue\n"})
+        self.assertEqual(of(r, "D1"), [])
+
     def test_a_makefile_with_pattern_rules_is_not_judged(self):
         r = lint(self, {"CLAUDE.md": "`make deploy`\n", "Makefile": "%.o: %.c\n\ttrue\n"})
+        self.assertEqual(of(r, "D1"), [])
+
+    def test_start_runs_server_js_without_a_script(self):
+        files = {"CLAUDE.md": "`npm start` `npm run start` `pnpm run start`\n",
+                 "package.json": PACKAGE}
+        self.assertEqual(quotes(lint(self, files), "D1"),
+                         ["npm run start", "npm start", "pnpm run start"])
+        self.assertEqual(of(lint(self, dict(files, **{"server.js": "x\n"})), "D1"), [])
+
+    def test_commands_that_succeed_without_a_script(self):
+        r = lint(self, {"CLAUDE.md": "`npm run env` `yarn run env` `npm run gone --if-present`\n",
+                        "package.json": PACKAGE, "node_modules/.bin/tool": "x\n"})
+        self.assertEqual(of(r, "D1"), [])
+
+    def test_if_present_passed_on_to_the_script_does_not_count(self):
+        r = lint(self, {"CLAUDE.md": "`npm run gone -- --if-present` "
+                                     "`pnpm run gone --if-present`\n", "package.json": PACKAGE})
+        self.assertEqual(quotes(r, "D1"), ["npm run gone -- --if-present",
+                                           "pnpm run gone --if-present"])
+
+    def test_yarn_and_bun_run_installed_binaries(self):
+        commands = "`yarn run tool` `bun run tool` `yarn run top` `yarn run gone` `bun run gone`\n"
+        r = lint(self, {"pkg/CLAUDE.md": commands + "`pnpm run tool` `npm run tool`\n",
+                        "pkg/package.json": PACKAGE, "pkg/node_modules/.bin/tool": "x\n",
+                        "node_modules/.bin/top": "x\n"})
+        self.assertEqual(quotes(r, "D1"), ["bun run gone", "npm run tool", "pnpm run tool",
+                                           "yarn run gone"])
+
+    def test_yarn_and_bun_are_not_judged_before_an_install(self):
+        r = lint(self, {"CLAUDE.md": "`yarn run gone` `bun run gone`\n", "package.json": PACKAGE})
+        self.assertEqual(of(r, "D1"), [])
+
+    def test_make_in_another_directory(self):
+        r = lint(self, {"CLAUDE.md": "`make -C web build` `make --directory=web build` "
+                                     "`make build -C web` `make -Cweb gone` "
+                                     "`make --directory web root` `make root -C web` "
+                                     "`make -C nowhere x`\n",
+                        "Makefile": "root:\n\ttrue\n", "web/Makefile": "build:\n\ttrue\n"})
+        self.assertEqual(quotes(r, "D1"), ["make --directory web root", "make -Cweb gone",
+                                           "make root -C web"])
+
+    def test_a_nested_file_may_mean_its_own_or_a_parent_makefile(self):
+        r = lint(self, {"web/CLAUDE.md": "`make build` `make root` `make gone` "
+                                         "`make -C ../api serve` `make -C ../api lost` "
+                                         "`make -C api missing`\n",
+                        "Makefile": "root:\n\ttrue\n", "web/Makefile": "build:\n\ttrue\n",
+                        "api/Makefile": "serve:\n\ttrue\n"})
+        self.assertEqual(quotes(r, "D1"), ["make -C ../api lost", "make -C api missing",
+                                           "make gone"])
+        [gone] = [f for f in of(r, "D1") if f["locations"][0]["quote"] == "make gone"]
+        self.assertIn("web/makefile, makefile", gone["evidence"].lower())
+
+    def test_a_make_directory_may_start_from_any_parent_of_the_file(self):
+        r = lint(self, {"a/b/CLAUDE.md": "`make -C infra apply` `make -C infra gone`\n",
+                        "a/infra/Makefile": "apply:\n\ttrue\n", "infra/Makefile": "x:\n\ttrue\n"})
+        self.assertEqual(quotes(r, "D1"), ["make -C infra gone"])
+
+    def test_make_with_options_that_decide_the_makefile_or_target_is_not_judged(self):
+        r = lint(self, {"CLAUDE.md": "`make deploy -f ops.mk` `make deploy -fops.mk` "
+                                     "`make -f ops.mk deploy` `make deploy --file=ops.mk` "
+                                     "`make deploy -kC web` `make -C . -C . deploy` "
+                                     "`make -j 4 deploy` `make deploy --dir=web`\n",
+                        "Makefile": "build:\n\ttrue\n"})
+        self.assertEqual(of(r, "D1"), [])
+
+    def test_make_shell_syntax_is_not_a_target(self):
+        r = lint(self, {"CLAUDE.md": "```sh\nmake -C web  # build the app\n"
+                                     "make build # not make -C web app\n"
+                                     "make -C web \\\n  app\nmake -C web &\n"
+                                     "make -C web MSG=\"hello world\" app\n"
+                                     "make -C web V=$(git describe --tags) app\n"
+                                     "make build CMD=\"git -C web status\"\n```\n",
+                        "Makefile": "build:\n\ttrue\n", "web/Makefile": "app:\n\ttrue\n"})
+        self.assertEqual(of(r, "D1"), [])
+
+    def test_make_directories_that_redact_alike_still_give_a_report(self):
+        r = lint(self, {"CLAUDE.md": "`make -C sk-frontend-app x` `make -C sk-backend-app x`\n",
+                        "sk-frontend-app/GNUmakefile": "a:\n\ttrue\n",
+                        "sk-backend-app/Makefile": "a:\n\ttrue\n"})
+        self.assertEqual(quotes(r, "D1"), ["make -C <redacted> x"])
+
+    def test_a_makefile_that_is_not_utf8_is_not_judged(self):
+        r = lint(self, {"web/CLAUDE.md": "`make flash`\n", "Makefile": "build:\n\ttrue\n",
+                        "web/Makefile": b"# \x83\x8f\nflash:\n\ttrue\n"})
         self.assertEqual(of(r, "D1"), [])
 
 

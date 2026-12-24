@@ -7,14 +7,17 @@ import re
 
 import report
 
-from .harness import SETTINGS, Skip, finding, git, inside
+from .harness import LOCAL_FILES, SETTINGS, Skip, finding, git, inside
 
 MIN_SESSIONS = 10
+MIN_SECRET_CHARS = 8
 SERVER_LISTS = ("enabledMcpjsonServers", "disabledMcpjsonServers")
 SECRET_WORD = re.compile(r"(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY"
                          r"|PRIVATE[_-]?KEY)(?:[_\-0-9]|$)", re.I)
 NOT_SECRET = re.compile(r"[_-](?:FILE|PATH|DIR|TTL_MS)$", re.I)
 CAMEL = (re.compile(r"([A-Z]+)([A-Z][a-z])"), re.compile(r"([a-z0-9])([A-Z])"))
+AUTHORIZATION = re.compile(r"^(?:Proxy-)?Authorization$", re.I)
+DEFAULT = re.compile(r"\$\{[^}:]*:-([^}]+)\}")
 REFERENCE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -220,10 +223,19 @@ def _secret_name(key):
 def _literal_secret(key, value):
     if not isinstance(value, str):
         return False
+    value = DEFAULT.sub(r"\1", value)
     literal = REFERENCE.sub("", value).strip()
     if not literal:
         return False
-    return bool(report.TOKEN.search(literal)) or (_secret_name(key) and len(literal) >= 8)
+    if report.TOKEN.search(literal):
+        return True
+    if AUTHORIZATION.match(key):
+        if REFERENCE.search(value):
+            return False
+        literal = literal.split(None, 1)[-1]
+    elif not _secret_name(key):
+        return False
+    return len(literal) >= MIN_SECRET_CHARS
 
 
 def m3(h):
@@ -234,11 +246,21 @@ def m3(h):
             if isinstance(values, dict):
                 places += [(".mcp.json", "mcpServers.%s.%s.%s" % (name, field, k), k, v)
                            for k, v in values.items()]
-    env = h.json_get(".claude/settings.json", "env", dict, skip=False) or {}
-    places += [(".claude/settings.json", "env.%s" % k, k, v) for k, v in env.items()]
-    return [finding("M3", "error", "A secret is written as a literal value", [(rel, None, path)],
-                    "The value looks like a token or password and is not a ${VAR} reference. "
-                    "The value is not shown.",
-                    "Move the value to an environment variable and reference it as ${VAR}; "
-                    "rotate it if the file was committed.")
-            for rel, path, key, value in places if _literal_secret(key, value)]
+    for rel in SETTINGS:
+        env = h.json_get(rel, "env", dict, skip=False) or {}
+        places += [(rel, "env.%s" % k, k, v) for k, v in env.items()]
+    out = []
+    for rel, path, key, value in places:
+        if not _literal_secret(key, value):
+            continue
+        if rel in LOCAL_FILES:
+            severity, detail = "warning", ("Set the variable outside this file, such as in your "
+                                           "shell; rotate the value if the file was ever committed.")
+        else:
+            severity, detail = "error", ("Move the value to an environment variable and reference "
+                                         "it as ${VAR}; rotate it if the file was committed.")
+        out.append(finding("M3", severity, "A secret is written as a literal value",
+                           [(rel, None, path)],
+                           "The value looks like it holds a token or password, not only a "
+                           "${VAR} reference. The value is not shown.", detail))
+    return out

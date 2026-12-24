@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from helpers import Project, coverage, git, of, quotes
+from helpers import SECRET, Project, coverage, git, of, quotes, report_without_secret
 from helpers import lint_report as lint
 
 
@@ -107,9 +107,14 @@ class P6Test(unittest.TestCase):
             ".claude/settings.json": settings(env={"TOOL": "/Users/alice/bin/tool"}),
             ".mcp.json": json.dumps({"mcpServers": {"x": {"command": "/home/bob/x"}}}),
         })
-        self.assertEqual(quotes(r, "P6"), ["env.TOOL: /Users/alice/bin/tool",
-                                           "mcpServers.x.command: /home/bob/x"])
+        self.assertEqual(quotes(r, "P6"), ["env.TOOL", "mcpServers.x.command"])
         self.assertEqual({f["severity"] for f in of(r, "P6")}, {"warning"})
+
+    def test_only_the_place_of_a_personal_path_is_shown(self):
+        r = report_without_secret(self, {".mcp.json": json.dumps({"mcpServers": {"x": {
+            "command": "x", "args": ["sqlite:/Users/alice?password=%s&tmp=/tmp/" % SECRET, "-v",
+                                     "/Users/alice/b"]}}})})
+        self.assertEqual(quotes(r, "P6"), ["mcpServers.x.args[0]", "mcpServers.x.args[2]"])
 
     def test_clean(self):
         r = lint(self, {

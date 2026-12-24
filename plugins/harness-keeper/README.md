@@ -26,12 +26,14 @@ Runs the deterministic checks on the project layer and summarizes the report. It
 | Checks | What they find |
 |---|---|
 | S1–S5 | JSON that does not parse; settings that do not match the bundled schema; broken skill, agent and command frontmatter; missing `@` imports and links; `/` references the project layer cannot resolve |
-| D1–D3 | `npm run`/`make` targets the project does not define; paths in code that do not exist; commands of another package manager than the lockfile's |
+| D1–D3 | scripts and `make` targets the project does not define, unless the command runs without one (`npm start` with a `server.js`, a `yarn run` or `bun run` binary in `node_modules/.bin`); paths in code that do not exist; commands of another package manager than the lockfile's |
 | P1, P2, P5–P7 | Overly broad allows; duplicate, covered or conflicting rules; a tracked `settings.local.json`; personal absolute paths in shared settings; hook scripts that do not exist and matchers that do not compile |
-| M1–M3 | MCP servers never called in at least 10 local sessions since `.mcp.json` last changed (skipped, never "unused", with fewer sessions or unreadable transcripts); disabled or stale server names; literal secrets in `env` and `headers` |
+| M1–M3 | MCP servers never called in at least 10 local sessions since `.mcp.json` last changed (skipped, never "unused", with fewer sessions or unreadable transcripts); disabled or stale server names; literal secrets, including the default in `${VAR:-default}`, in the `env` and `headers` of `.mcp.json` and the `env` of settings (`error`; a `warning` in `settings.local.json`) |
 | C13 | Similar paragraphs across skills, as `info` candidates for `inspect` to judge |
 
-Commands and paths are read from code spans and shell code blocks only. A rule that cannot judge a case stays silent: for example, a hook command that runs through a shell, or a path whose first directory does not exist.
+Commands and paths are read from code spans and shell code blocks only. A rule that cannot judge a case stays silent: for example, a hook command that runs through a shell, or a path whose first directory does not exist. `yarn run` and `bun run` are not judged before `node_modules/.bin` exists. `make` is judged against the Makefiles from the Markdown file's directory up to the root, or the one `-C` names, and not at all with `-f`.
+
+S1, S2, P6 and M3 never quote a value, since it can be a secret: S1 gives the line, and the others the key with list positions counted from 0, such as `permissions.allow[3]`. P1, P2 and P7 quote the whole setting, with only known token formats redacted.
 
 `scripts/lint.py` takes no arguments and exits 0 when the report has no `error` finding, 1 when it has one, and 2 when no report was written.
 
