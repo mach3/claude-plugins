@@ -2,6 +2,7 @@
 Commands are checked for existence only and never run."""
 import os
 import re
+from itertools import takewhile
 
 import report
 
@@ -65,15 +66,12 @@ def _abbreviates(word, options):
 
 
 def _make_command(cmd):
-    words = iter(cmd.split())
-    if next(words, None) != "make":
+    command = list(takewhile(lambda w: not w.startswith("#") and w != "&", cmd.split()))
+    if command[:1] != ["make"] or any(SHELL_QUOTING.search(w) for w in command):
         return None
     target, directories = None, []
+    words = iter(command[1:])
     for word in words:
-        if word.startswith("#") or word == "&":
-            break
-        if target is None and SHELL_QUOTING.search(word):
-            return None
         m = MAKE_DIRECTORY.match(word)
         if m:
             directories.append(m.group(1))
@@ -91,12 +89,9 @@ def _make_command(cmd):
 
 
 def _makefiles_without(h, rel, target, directory, cache):
-    base = os.path.dirname(h.abs(rel))
-    if directory is None:
-        places = _up_to_root(h, base)
-    else:
-        places = dict.fromkeys(os.path.realpath(os.path.join(b, directory))
-                               for b in (base, h.root))
+    places = _up_to_root(h, os.path.dirname(h.abs(rel)))
+    if directory is not None:
+        places = dict.fromkeys(os.path.realpath(os.path.join(p, directory)) for p in places)
     found = []
     for place in places:
         if not inside(place, h.root):

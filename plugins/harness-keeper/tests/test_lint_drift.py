@@ -126,6 +126,11 @@ class D1Test(unittest.TestCase):
         [gone] = [f for f in of(r, "D1") if f["locations"][0]["quote"] == "make gone"]
         self.assertIn("web/makefile, makefile", gone["evidence"].lower())
 
+    def test_a_make_directory_may_start_from_any_parent_of_the_file(self):
+        r = lint(self, {"a/b/CLAUDE.md": "`make -C infra apply` `make -C infra gone`\n",
+                        "a/infra/Makefile": "apply:\n\ttrue\n", "infra/Makefile": "x:\n\ttrue\n"})
+        self.assertEqual(quotes(r, "D1"), ["make -C infra gone"])
+
     def test_make_with_options_that_decide_the_makefile_or_target_is_not_judged(self):
         r = lint(self, {"CLAUDE.md": "`make deploy -f ops.mk` `make deploy -fops.mk` "
                                      "`make -f ops.mk deploy` `make deploy --file=ops.mk` "
@@ -139,7 +144,8 @@ class D1Test(unittest.TestCase):
                                      "make build # not make -C web app\n"
                                      "make -C web \\\n  app\nmake -C web &\n"
                                      "make -C web MSG=\"hello world\" app\n"
-                                     "make -C web V=$(git describe --tags) app\n```\n",
+                                     "make -C web V=$(git describe --tags) app\n"
+                                     "make build CMD=\"git -C web status\"\n```\n",
                         "Makefile": "build:\n\ttrue\n", "web/Makefile": "app:\n\ttrue\n"})
         self.assertEqual(of(r, "D1"), [])
 
