@@ -178,17 +178,17 @@ class M2Test(unittest.TestCase):
 
 
 class M3Test(unittest.TestCase):
-    SECRET = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
+    KNOWN_TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0"
 
     def test_literal_secrets_are_errors_and_never_shown(self):
         p = project(self, {
             ".mcp.json": json.dumps({"mcpServers": {
-                "gh": {"command": "x", "env": {"GITHUB_TOKEN": self.SECRET}},
+                "gh": {"command": "x", "env": {"GITHUB_TOKEN": self.KNOWN_TOKEN}},
                 "db": {"command": "x", "env": {"DB_PASSWORD": "hunter2hunter2"},
-                       "headers": {"Authorization": "Bearer " + self.SECRET}}}}),
+                       "headers": {"Authorization": "Bearer " + self.KNOWN_TOKEN}}}}),
             ".claude/settings.json": json.dumps({
                 "env": {"API_KEY": "abcdefgh12"},
-                "permissions": {"allow": ["Bash(curl -H 'Authorization: %s':*)" % self.SECRET]}}),
+                "permissions": {"allow": ["Bash(curl -H 'Authorization: %s':*)" % self.KNOWN_TOKEN]}}),
         })
         code, out, _ = p.lint()
         self.assertEqual(code, 1)
@@ -201,7 +201,7 @@ class M3Test(unittest.TestCase):
             "env.API_KEY", "mcpServers.db.env.DB_PASSWORD", "mcpServers.db.headers.Authorization",
             "mcpServers.gh.env.GITHUB_TOKEN"])
         self.assertEqual({f["severity"] for f in of(r, "M3")}, {"error"})
-        self.assertNotIn(self.SECRET, raw)
+        self.assertNotIn(self.KNOWN_TOKEN, raw)
         self.assertNotIn("hunter2", raw)
         self.assertNotIn("abcdefgh12", raw)
 
@@ -231,7 +231,7 @@ class M3Test(unittest.TestCase):
     def test_literal_authorization_headers_are_secrets(self):
         self.assertEqual(
             self.authorization("Bearer hunter2hunter2", "GenieKey hunter2hunter2",
-                               "hunter2hunter2", "Token ${K} " + self.SECRET),
+                               "hunter2hunter2", "Token ${K} " + self.KNOWN_TOKEN),
             ["mcpServers.s%d.headers.Authorization" % i for i in range(4)])
         self.assertEqual(self.authorization("Basic hunter2hunter2", header="proxy-authorization"),
                          ["mcpServers.s0.headers.proxy-authorization"])
@@ -253,9 +253,9 @@ class M3Test(unittest.TestCase):
                           "mcpServers.x.headers.Authorization"])
 
     def test_a_literal_secret_in_local_settings_is_a_warning(self):
-        r = report_without_secret(self, {".claude/settings.local.json": json.dumps(
-            {"env": {"DB_PASSWORD": SECRET}})})
-        [f] = of(r, "M3")
+        files = {".claude/settings.local.json": json.dumps({"env": {"DB_PASSWORD": SECRET}})}
+        self.assertEqual(project(self, files).lint()[0], 0)
+        [f] = of(report_without_secret(self, files), "M3")
         self.assertEqual((f["severity"], f["locations"][0]["quote"]),
                          ("warning", "env.DB_PASSWORD"))
 
