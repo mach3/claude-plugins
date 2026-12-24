@@ -81,6 +81,13 @@ class SkillDocsTest(unittest.TestCase):
                     self.assertIn("`%s` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`" % heading,
                                   text)
 
+    def test_pr_template_has_both_sections_that_gate_reads(self):
+        pr = read(os.path.join(SKILLS, "pr", "SKILL.md"))
+        template = pr.split("```markdown\n", 1)[1].split("\n```", 1)[0].split("\n")
+        for heading in ("## Review Points", "## Open Items"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, template)
+
     def test_heading_tables_match_the_registry(self):
         written = {key: (en[0], ja[0]) for key, _level, ja, en in HEADINGS}
         for skill in ("issue", "plan"):

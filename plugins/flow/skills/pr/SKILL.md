@@ -111,7 +111,7 @@ Rules:
 
 ## 4. Present for approval
 
-Show the complete proposed operation: repository, base and head branches, title, the full rendered body, and any labels, reviewers, assignees, or draft flag the user requested. When no `/flow:polish` report is in this session, say so, and ask whether it left anything open that belongs in `Open Items`. Then ask for explicit approval.
+Show the complete proposed operation: repository, base and head branches, title, the full rendered body, and any labels, reviewers, assignees, or draft flag the user requested. When no `/flow:polish` report is in this session, say so, and ask whether it left anything open that belongs in `Open Items`. Then ask for explicit approval, saying that the reply has to answer that question too. If an approval leaves it unanswered, ask it again alone, and do not create the pull request until it is answered, because an unanswered question would be published as `- None.`. An answer that nothing is open completes that approval. Any other answer changes the draft: what was left open goes in `Open Items`, and so does an answer that the user does not know or that `/flow:polish` did not run, as a skipped check with its residual risk. Once answered, do not ask it again with the revised draft.
 
 The request to open a pull request is not approval of a draft the user has not seen. Any requested edit invalidates prior approval: apply it, show the entire revised draft, and ask again.
 
