@@ -32,6 +32,12 @@
       "title": "Trust your own issues and PRs",
       "description": "Off by default. When on, creating an issue or PR in the current repository, editing, closing or reopening (without a comment) an issue or PR you authored on github.com, and commenting on one you authored in the current repository run without confirmation. See the README for what still asks",
       "default": false
+    },
+    "sandbox_excluded_commands": {
+      "type": "string",
+      "title": "Commands that must leave the sandbox",
+      "description": "Comma-separated command names (e.g. gh,playwright-cli). Where the settings files turn the sandbox on and exclude such a command from it, a Bash call written so that it stays inside the sandbox anyway (a redirect, a pipe to another command, cd, ...) is denied with the way to rewrite it. Empty turns the check off",
+      "default": ""
     }
   }
 }

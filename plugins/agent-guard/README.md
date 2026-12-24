@@ -57,6 +57,7 @@ Auto-update is off by default for third-party marketplaces. To update by hand, r
 | `disabled_categories` | Categories to skip. The git push check cannot be disabled | `deploy,docker` |
 | `extra_rules` | Path to a JSON file with your own rules | `~/.config/agent-guard/rules.json` |
 | `trust_own_issues_and_prs` | Off by default. When on, creating issues and PRs in the current repository, editing your own on github.com, and commenting on your own in the current repository run without confirmation. See [Trusting your own issues and PRs](#trusting-your-own-issues-and-prs) | `true` |
+| `sandbox_excluded_commands` | Off when empty. Commands that have to run outside Claude Code's sandbox. Calls written so that they stay inside it are denied. See [Calls that stay inside the sandbox](#calls-that-stay-inside-the-sandbox) | `gh,playwright-cli` |
 
 ### Categories
 
@@ -79,6 +80,7 @@ Auto-update is off by default for third-party marketplaces. To update by hand, r
 | `paas` | `vercel rm`, `firebase firestore:delete`, `supabase ... delete`, `fly ... destroy`, `heroku apps:destroy` | ask |
 | `deploy` | `wrangler deploy`, `vercel --prod`, `netlify deploy --prod`, `firebase deploy`, `fly deploy`, `gcloud run deploy`, `kubectl apply`, `helm upgrade`, `supabase db push`, `prisma migrate deploy` | ask |
 | `publish` | `publish` of `npm` / `pnpm` / `yarn` / `cargo` / `uv`, `gem push`, `twine upload` | ask |
+| `sandbox` | calls that keep a command named in `sandbox_excluded_commands` inside the sandbox. Only with that option set | deny |
 
 All rules are in [`hooks/agent_guard/catalog.py`](hooks/agent_guard/catalog.py). The id of the matching rule is shown at the end of the decision reason.
 
@@ -140,11 +142,28 @@ Everything else keeps asking, with the reason in the prompt:
 - any `gh pr create` / `gh issue create` while `GH_REPO` is set in the hook's environment, with or without `-R` / `--repo`, because `gh` then creates in `GH_REPO`, which `gh repo view` does not follow
 - creation whose `-R` / `--repo` names another repository, a host other than github.com, or a form not listed above, and creation with `-R` / `--repo` when either repository cannot be looked up (`gh` missing or not signed in, no remote, no network, a lookup that times out). Values in other forms or naming another host are never looked up; a value without a host is looked up on the host `gh` defaults to
 - `gh pr create` with `-H` / `--head`, and `gh pr create` on a branch with no upstream, a local upstream, an upstream of another name, or one that differs from it
-- anything other than a single plain `gh pr …` / `gh issue …` command: `gh` combined with other commands, prefix variables (`GH_REPO=… gh …`), wrappers, a path to `gh`, a global flag before `pr` / `issue` (`gh -R o/r pr edit …`), any `$` or backtick in the command, a redirection target or a heredoc body whose delimiter is not quoted, and any unquoted `{`, `*`, `?` or `[` (brace expansion and globs). So `--body "$(cat …)"` asks; write the body with `--body-file -` and a heredoc with a quoted delimiter (`<<'EOF'`), whose body may contain anything
+- anything other than a single plain `gh pr …` / `gh issue …` command: `gh` combined with other commands, prefix variables (`GH_REPO=… gh …`), wrappers, a path to `gh`, a global flag before `pr` / `issue` (`gh -R o/r pr edit …`), any `$` or backtick in the command, a redirection target or a heredoc body whose delimiter is not quoted, and any unquoted `{`, `*`, `?` or `[` (brace expansion and globs). So `--body "$(cat …)"` asks; write the body with `--body-file -` and a heredoc with a quoted delimiter (`<<'EOF'`), whose body may contain anything. Where [`sandbox_excluded_commands`](#calls-that-stay-inside-the-sandbox) applies, the heredoc is denied; write the body to a file and use `--body-file <path>`
 - flags the hook does not know for that subcommand (the list follows gh 2.106.1), short flags in a cluster or with an attached value (`-tTitle`), `--`, `-R` / `--repo` given more than once, and more than one target (`gh issue edit 1 2`)
 - any case where the author cannot be determined: `gh` missing or not signed in, no network, a lookup that times out, a target URL or `--repo` on a host other than github.com, or an item that is not on github.com
 
 `gh pr merge` stays denied, and `gh api`, `gh repo`, `gh release` and `gh secret` are unchanged. With the option off, every decision and reason is the same as without it. If the value is not recognized as on or off, the option stays off and the prompt says so.
+
+### Calls that stay inside the sandbox
+
+Claude Code's `sandbox.excludedCommands` takes a Bash call out of the sandbox only when it covers every command in the call, and some forms keep the call inside even then. `gh pr list | jq .` therefore runs inside the sandbox and fails with an error such as `x509: OSStatus -26276`, which an agent easily mistakes for a bug in the code. With `sandbox_excluded_commands` set to `gh,playwright-cli`, such a call is denied before it runs, and the reason says how to rewrite it.
+
+The check acts on a call that runs one of the listed commands when the settings files turn the sandbox on (`sandbox.enabled`) and their `excludedCommands` covers that command. In other projects nothing changes. These forms were measured on Claude Code 2.1.357 (macOS):
+
+| Denied | Rewrite |
+|---|---|
+| `gh api … > f`, `2>/dev/null`, `< f`, `<<<`, a heredoc (`2>&1` and `>&2` are fine) | read the output from the tool result; `--body-file <path>` for a body; `--filename=<path>` for `playwright-cli screenshot`, `pdf`, `snapshot` and `eval`; `curl -o <file> -H "Authorization: Bearer $(gh auth token)" …` to save an API response |
+| a command that `excludedCommands` does not cover, before or after (`gh … \| jq .`, `gh … && echo done`, `X=1; gh …`) | `--jq` or `--template`; a Bash call of its own |
+| `cd dir && gh …` | `-R OWNER/REPO` |
+| a backtick or `$(` anywhere in the call, also inside single quotes or in a comment; `<(…)`, `$'…'` or `$"…"` | put the text in a file and pass the file |
+| `( gh … )`, `{ gh …; }`, `if` / `for` / `while` | one Bash call per command |
+| `command gh …`, `/path/to/gh …` without an entry for that path | the bare name |
+
+Not denied: a listed command that appears only inside a command substitution (`curl -H "… $(gh auth token)"`), `gh auth token` itself, which works inside the sandbox, and a call with `dangerouslyDisableSandbox` where `sandbox.allowUnsandboxedCommands` permits it. Operators inside a parameter expansion (`${url%%&*}`) do not keep a call inside the sandbox either. A call this check cannot read is let through, and so is one with an array literal, a glob group such as `!(a|b)`, a function definition, a `case` or an unclosed `[[`.
 
 ## Limitations
 
@@ -158,6 +177,7 @@ Everything else keeps asking, with the reason in the prompt:
 - `git subtree push` and `git send-pack`, which push without git push, ask without analysing where they push to
 - **"The current repository" is the one `gh` picks.** That is the repository set with `gh repo set-default`, or otherwise one chosen from the git remotes. In a fork clone where that is the parent repository, `gh issue create` / `gh pr create` without `-R`, or with `-R` naming the parent, post there without asking, and comments on your own items in the parent repository are posted without asking too. Point the default at your fork, or leave the option off in such clones
 - **`trust_own_issues_and_prs` depends on `gh`.** `gh` must be on the hook's `PATH` and signed in to github.com. Each edit it exempts, and each creation with `-R` / `--repo`, costs two lookups on GitHub, and each comment three, run at the same time. `gh pr create --repo` runs them after its git checks. Each stops after 4 seconds (plus up to 1 second to clean up), and stopping results in ask. GitHub Enterprise is not supported. `GH_REPO` in the hook's environment makes every creation ask. If a shell profile sets `GH_REPO` or `GH_HOST` only for the Bash tool, the hook does not see them and may look up a different repository than the one the command edits, comments on or creates in (with `GH_HOST`, `-R OWNER/REPO` without a host means a repository on that host), so don't set them that way while the option is on
+- **`sandbox_excluded_commands` reads settings files only.** Managed settings and `--settings` are not read: a sandbox they turn on is missed, and one they turn off, or one that cannot start on the machine, still counts as on. The files are read for the directory the session started in, so `/cd` is not followed. Commands started by `xargs`, `find -exec` or `bash -c` are not looked into. A later version of Claude Code may let more forms leave the sandbox; empty the option, or add `sandbox` to `disabled_categories`, if calls are denied needlessly
 
 ## Development
 

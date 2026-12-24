@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 
-from helpers import HOOKS_DIR, PLUGIN_ROOT
+from helpers import HOOKS_DIR, PLUGIN_ROOT, write_settings
 
 GUARD_SH = os.path.join(HOOKS_DIR, "guard.sh")
 
@@ -65,6 +65,24 @@ class HookTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(out["permissionDecision"], "ask")
         self.assertIn("too long", out["permissionDecisionReason"])
+
+    def test_sandbox_check(self):
+        with tempfile.TemporaryDirectory(prefix="agent-guard-") as tmp:
+            settings_dir = os.path.join(tmp, ".claude")
+            write_settings(settings_dir, "settings.json", {"enabled": True, "excludedCommands": ["gh *"]})
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=tmp, CLAUDE_CONFIG_DIR=os.path.join(tmp, "user"))
+            on = dict(env, CLAUDE_PLUGIN_OPTION_SANDBOX_EXCLUDED_COMMANDS="gh")
+            self.assertEqual(run_hook("gh pr list | jq .", env=env), (0, None))
+            code, out = run_hook("gh pr list | jq .", env=on)
+            self.assertEqual(out["permissionDecision"], "deny")
+            self.assertIn("sandbox.excluded-command", out["permissionDecisionReason"])
+            payload = json.dumps({"tool_name": "Bash", "cwd": tmp, "tool_input": {
+                "command": "gh pr list | jq .", "dangerouslyDisableSandbox": True}})
+            self.assertEqual(run_hook(None, env=on, payload=payload), (0, None))
+
+            write_settings(settings_dir, "settings.json", True)
+            self.assertEqual(run_hook("gh pr list | jq .", env=on), (0, None))
+            self.assertEqual(run_hook("gh pr merge 1 | cat", env=on)[1]["permissionDecision"], "deny")
 
     def test_other_tools_pass(self):
         payload = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "/etc/hosts"}})

@@ -33,7 +33,8 @@ def main():
     data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     if data.get("tool_name", "Bash") != "Bash":
         return
-    command = (data.get("tool_input") or {}).get("command") or ""
+    tool_input = data.get("tool_input") or {}
+    command = tool_input.get("command") or ""
     if len(command.encode("utf-8")) > MAX_COMMAND_BYTES:
         emit("ask", f"the command is too long to check ({len(command)} characters)")
         return
@@ -42,7 +43,8 @@ def main():
     except ConfigError as e:
         emit("ask", f"cannot judge because the configuration is invalid: {e}")
         return
-    result = evaluate(command, data.get("cwd") or os.getcwd(), config)
+    result = evaluate(command, data.get("cwd") or os.getcwd(), config,
+                      disable_sandbox=tool_input.get("dangerouslyDisableSandbox") is True)
     if result:
         emit(result.decision, result.reason)
 

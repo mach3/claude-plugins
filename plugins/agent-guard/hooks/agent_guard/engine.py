@@ -7,7 +7,7 @@ import os
 import re
 import shlex
 
-from . import filesystem, git_push, github
+from . import filesystem, git_push, github, sandbox
 from .decision import Decision, Verdict
 from .rules import command_name
 from .shell import (
@@ -39,11 +39,17 @@ GIT_ENV_SENSITIVE_NAME = re.compile(r"^-*GIT_(DIR|WORK_TREE|NAMESPACE|EXEC_PATH|
 GIT_PROGRAM = re.compile(r"^git(-.*)?$")
 
 
-def evaluate(command, cwd, config):
+def evaluate(command, cwd, config, disable_sandbox=False):
+    """disable_sandbox: whether the call asks to run outside the sandbox (dangerouslyDisableSandbox)."""
     verdict = Verdict()
     verdict.origin_cwd = cwd
     git_push.start_budget()
     _check_command(command, cwd, config, verdict, 0)
+    if verdict.best is not None and verdict.best.decision == "deny":
+        return verdict.best
+    sandboxed = sandbox.check(command, cwd, config, disable_sandbox)
+    if sandboxed:
+        return sandboxed
     if verdict.best is None or not (config.trust_own_issues_and_prs
                                     or config.trust_own_issues_and_prs_unrecognized is not None):
         return verdict.best
