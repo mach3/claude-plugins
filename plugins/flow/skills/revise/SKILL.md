@@ -1,6 +1,6 @@
 ---
 name: revise
-description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, when the user reports a live check of a completion criterion, or when a Review Points item is decided, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
+description: Collect the review feedback on the current branch's open GitHub pull request, verify each comment against the code, triage it with the user, implement the accepted fixes in the working tree, and update the pull request and linked issue bodies when the fixes change what they state, when the user reports a live check of a completion criterion, or when an Open Items item is decided, only after explicit approval of the exact text. Use when the user says "/flow:revise", "handle the review comments", "triage the PR feedback" or "fix the review comments"; do not use to reply to or resolve review threads, commit, push, or create a pull request.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/merge_issue_plan.py:*)
 ---
 
@@ -64,7 +64,7 @@ Also fetch review summaries and conversation comments with `gh pr view <number> 
 
 Skip resolved threads. Keep outdated threads but mark them, since the code they refer to has moved. Keep threads whose last comment is by the pull request author as well: an author reply does not mean the matter is settled.
 
-Also collect, from the pull request body step 1 fetched, the items of its `Review Points` section, and, from the arguments and the conversation, the live checks of completion criteria the user reports: what was run, what was observed, who ran it, and the commit it ran on, and the records the user says still hold at a later commit, with the user's reason. When there is any, take the closing issues from `gh pr view <number> --json closingIssuesReferences`, and read each one step 1 did not read from its own repository (`repository.owner.login`, `repository.name`), the same way with `extract --issue`; a record quotes the criterion of a closing issue.
+Also collect, from the pull request body step 1 fetched, its open items, as the `## Review Points and Open Items` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md` defines them (in a body without an Open Items section, they are under `Review Points`), and any other item of the two sections the user names, and, from the arguments and the conversation, the live checks of completion criteria the user reports: what was run, what was observed, who ran it, and the commit it ran on, and the records the user says still hold at a later commit, with the user's reason. When there is any live check or record to carry, take the closing issues from `gh pr view <number> --json closingIssuesReferences`, and read each one step 1 did not read from its own repository (`repository.owner.login`, `repository.name`), the same way with `extract --issue`; a record quotes the criterion of a closing issue.
 
 ## 3. Verify and triage
 
@@ -79,12 +79,16 @@ Read each thread in full, including the author's replies, and let them inform th
 
 When a comment requires a product or architecture decision that the issue and plan do not settle, do not classify it yourself. Put it to the user as a focused question.
 
-Classify each `Review Points` item as well:
+Classify each collected `Open Items` or `Review Points` item as well:
 
-- **Settled** — the user has decided it, in the arguments or the conversation. Step 5 moves it to `Design Decisions` with the decision. When the decision needs a change to the code or tests, such as removing a test, it is also a **Fix**: step 5 moves the item only once step 4 has made the change in the working tree, and an item whose change is left incomplete or blocked stays in `Review Points` and is reported.
-- **Open** — not decided yet. List it in the table and ask the user to decide it or leave it open; a decision in the reply to the table settles it.
+- **Settled** — the user has decided it, in the arguments or the conversation. Step 5 moves it to `Design Decisions` with the decision. When the decision needs a change to the code or tests, such as removing a test, it is also a **Fix**: step 5 moves the item only once step 4 has made the change in the working tree, and an item whose change is left incomplete or blocked is treated as **Open** in step 5 and is reported.
+- **Look closely** — the user says it is only a place to look at. Step 5 puts it in `Review Points`.
+- **Correct** — the user reports it as wrong or out of date, for example from a `/flow:gate` report, or a fix made in step 4 leaves it wrong, out of date or resolved. The second kind can be any item of the two sections, collected or not, except a Settled one, which stays Settled. Step 5 removes it when nothing is left to look at or decide, and corrects it otherwise.
+- **Open** — not decided yet. List it in the table and ask the user to decide it, call it only a place to look at, or leave it open; the reply to the table settles which. An item the user moves from `Review Points` to `Open Items` is Open too.
 
-Present the triage as a table with the comment link, location, reviewer, gist, classification, and reason or planned change; the `Review Points` items, the reported live checks and the records to carry to a later commit go in the same table. For each reported check, the table names the closing issue's criterion it records, and asks for whatever a record needs that neither the user nor the conversation states (who ran it, what was run and observed, the commit, and for a carried record the reason), so one reply settles the table. A check reported, or a record to carry, in the same run as a **Fix** is not written: the fix becomes a new head commit once pushed, so the check has to run again, or the record be carried, after the fix is pushed. Wait for explicit approval before editing any file. When the approved triage holds no **Fix**, no settled item and no record to write or carry, skip steps 4 and 5 and report in step 6. Any requested change to the triage invalidates prior approval: revise it, show the whole table again, and ask again.
+An item is a **section change** when it is Settled, Look closely or Correct, or when it is Open but under `Review Points` in a body that has an Open Items section. In a body without that section, a Look closely item is one although it is already under `Review Points`, because it stops counting only once the section exists; Open items there are not section changes, but step 5 moves all of them when any other item is one. Judge it again after step 4: a Settled item whose change is incomplete or blocked is then Open, and any other item a fix overtook is Correct.
+
+Present the triage as a table with the comment link, location, reviewer, gist, classification, and reason or planned change; the collected `Open Items` and `Review Points` items, the reported live checks and the records to carry to a later commit go in the same table. For each reported check, the table names the closing issue's criterion it records, and asks for whatever a record needs that neither the user nor the conversation states (who ran it, what was run and observed, the commit, and for a carried record the reason), so one reply settles the table. A check reported, or a record to carry, in the same run as a **Fix** is not written: the fix becomes a new head commit once pushed, so the check has to run again, or the record be carried, after the fix is pushed. Wait for explicit approval before editing any file. When the approved triage holds no **Fix**, no section change and no record to write or carry, skip steps 4 and 5 and report in step 6. Any requested change to the triage invalidates prior approval: revise it, show the whole table again, and ask again.
 
 ## 4. Implement the accepted fixes
 
@@ -98,7 +102,7 @@ Then invoke `/flow:polish` and follow it completely. Pass the starting `HEAD` fr
 
 ## 5. Update the pull request and issue bodies
 
-Decide whether the fixes make any statement in the pull request body or the linked issue inaccurate, such as the summary, design decisions, breaking changes, verification, the plan's recorded decisions or steps, the completion criteria, or the scope exclusions. This step also runs for a live check to record, a record to carry to a later commit, and a settled `Review Points` item. If none of these applies, say so and skip this step.
+Decide whether the fixes make any statement in the pull request body or the linked issue inaccurate, such as the summary, design decisions, breaking changes, verification, the plan's recorded decisions or steps, the completion criteria, or the scope exclusions. This step also runs for a live check to record, a record to carry to a later commit, and a section change. If none of these applies, say so and skip this step.
 
 Otherwise, fetch the latest bodies that change byte-for-byte into the session's scratchpad; without a **Fix**, only the pull request body changes. Do not use `gh` with a redirect or pipe: in sandboxed projects that runs inside the sandbox and fails TLS verification. Use `curl` and the script instead; stop and report when either fails:
 
@@ -115,7 +119,8 @@ Draft the revisions:
 
 - Pull request body: change only the statements the fixes affected, keeping the existing structure.
 - A live check: write it as a record in the format of the `## Recorded checks` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`, with what step 3 settled. A record the user says still holds at a later commit: add or replace its `Carried` line, and leave `Commit` as it is. Carry it only while some `oid` in `gh pr view <number> --json commits` starts with its `Commit`, and with a reason that covers every commit after `Commit`; when the history no longer holds `Commit`, say the check has to run again instead.
-- A settled `Review Points` item: remove it from `Review Points` and add the decision to `Design Decisions`, adding that section when the body has none. When no item is left, write `- None.` under `Review Points`.
+- A section change: move a **Settled** item to `Design Decisions` with the decision, adding that section when the body has none; move a **Look closely** item to `Review Points`, or leave it there; correct or remove a **Correct** item; move every **Open** item not already under `Open Items` there. When the body has no Open Items section, a corrected item that stays moves there too, unless the user calls it only a place to look at. Add a missing section, and fill one left empty, as the **Writing** rule of gate's `## Review Points and Open Items` section says.
+- No section change: leave both sections as they are and add neither.
 - Issue implementation-plan block: revise the marker-free plan and merge it with the script `/flow:plan` uses, never by hand:
 
   ```bash
@@ -136,7 +141,7 @@ Report concisely:
 - threads awaiting a reviewer's response;
 - validation commands and results, including skipped checks and residual risk;
 - the `/flow:polish` report, and every item it did not apply with its reason;
-- pull request and issue body updates applied, or why none were needed, including the live checks recorded and the `Review Points` items moved to `Design Decisions`;
+- pull request and issue body updates applied, or why none were needed, including the live checks recorded and the `Open Items` and `Review Points` items moved, corrected or removed;
 - each reported live check, and each record to carry, that was not written because this run made a fix, with the instruction to run the check again, or carry the record, with `/flow:revise` after the fix is pushed;
 - any accepted fix left incomplete or blocked;
 - the step skipped in step 1, when the user said to proceed with unpushed commits;

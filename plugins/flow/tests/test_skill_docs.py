@@ -70,14 +70,16 @@ class SkillDocsTest(unittest.TestCase):
                 with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), name=name):
                     self.assertIn(name, skills)
 
-    def test_recorded_checks_section_that_pr_and_revise_follow_exists_in_gate(self):
+    def test_gate_sections_that_pr_and_revise_follow_exist(self):
         gate = read(os.path.join(SKILLS, "gate", "SKILL.md")).split("\n")
-        self.assertIn("## Recorded checks", gate)
-        for skill in ("pr", "revise"):
-            text = read(os.path.join(SKILLS, skill, "SKILL.md"))
-            with self.subTest(skill=skill):
-                self.assertIn("`## Recorded checks` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`",
-                              text)
+        for heading in ("## Recorded checks", "## Review Points and Open Items"):
+            with self.subTest(heading=heading):
+                self.assertIn(heading, gate)
+            for skill in ("pr", "revise"):
+                text = read(os.path.join(SKILLS, skill, "SKILL.md"))
+                with self.subTest(heading=heading, skill=skill):
+                    self.assertIn("`%s` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`" % heading,
+                                  text)
 
     def test_heading_tables_match_the_registry(self):
         written = {key: (en[0], ja[0]) for key, _level, ja, en in HEADINGS}

@@ -156,7 +156,9 @@ Require this response shape:
 
 The body check covers the closing keywords and `Refs #N` against `closingIssuesReferences` (a
 closing issue the body calls `Refs #N`, or a `Closes #N` that GitHub does not list, is inaccurate),
-`Breaking Changes`, `Verification`, and `Review Points`. Records of live checks are not part of the
+`Breaking Changes`, `Verification`, `Review Points`, and `Open Items`. In the last two, check only
+what an item claims about the code: a judgment such as "this order is fragile" or an open question is
+neither accurate nor inaccurate. Records of live checks are not part of the
 body check: what a live check observed cannot be seen in the code, so a record is never
 `inaccurate`.
 
@@ -213,6 +215,47 @@ request's `commits` starts with its `Commit`, since the reason covers only commi
 Otherwise it is **stale**. Only a current record counts, and only for a closing issue's `not verifiable statically` criterion;
 anywhere else a record changes nothing.
 
+## Review Points and Open Items
+
+Two sections of the pull request body tell the reviewer what is left to them. `/flow:pr` writes them
+and `/flow:revise` updates them; they follow this section.
+
+- **Review Points** (`レビューポイント`): the places the reviewer should look at closely, each with
+  the reason. Being listed here does not affect the verdict; a false claim about the code still is an
+  inaccurate body statement.
+- **Open Items** (`未解決の項目`): what still needs a decision. Each item is an **open item**, which is a
+  want item. It holds:
+  - open questions;
+  - review findings that were not applied and still need a decision, not those the code refuted or a
+    decision settled;
+  - tests flagged for the user to decide, such as candidate removals;
+  - critical test gaps left;
+  - skipped checks, with their residual risk. A completion criterion with no live check is not one of
+    them: it stays in the verification section only;
+  - limits the agent accepted that neither the user, the issue nor its plan decided.
+
+What the user, the issue or its plan has decided, scope exclusions included, goes in neither section;
+it belongs in `Design Decisions`. A skill that writes an item and cannot tell whether it belongs in
+Review Points or Open Items puts it in Open Items.
+
+- **Headings**: a new heading is written in one of the two spellings above, whatever language the rest
+  of the body is in. When reading, ignore case and heading level. An existing heading that means the
+  same as Review Points, such as `レビュー観点`, is the Review Points section wherever a skill names
+  it, and keeps its name: older bodies and repository templates have no fixed spelling. Only the
+  two spellings make an Open Items section.
+- **Items**: each top-level list item is one item, ticked or not, and so is each paragraph outside a
+  list. A line that only says there is nothing (`None.`, `なし`), with or without a bullet, and an
+  HTML comment are not items.
+- **A body without an Open Items section** was written before the two sections were split, or by hand,
+  and its Review Points may hold unresolved items: each Review Points item is an open item, and so a
+  want item. Go by whether the section is there, not by what the items say.
+- **Writing**: a skill that fills the repository's template, items or not, or that changes either
+  section of a body that already exists, adds a missing one only when an item goes into it, except that
+  a body with a Review Points section always gets an Open Items section: without it, the body would be
+  read by the rule above. A section with no item holds `- None.`. A skill that edits only other parts
+  of an existing body leaves both sections as they are and adds neither, so unresolved items under Review
+  Points keep counting.
+
 ## 4. Layer 3: local checks
 
 Run the project's tests and static checks only when CI does not already run them for this pull
@@ -250,8 +293,8 @@ not reinterpret them per run. Each level is defined by what the user does about 
 - a completion criterion of a closing issue is `not verifiable statically` and has no current
   record. One with a current record is no item;
 - failing non-required checks;
-- items the body's `Review Points` leaves for the reviewer, such as unresolved self-review findings
-  or candidate test removals.
+- each open item of the body (see [Review Points and Open Items](#review-points-and-open-items)). List
+  it once, even when what it says is also inaccurate, and note the inaccuracy there.
 
 **nits**:
 
@@ -297,8 +340,14 @@ Then list each want item with its evidence and the next action:
   `Carried` SHA as new, and say to re-run the check, or to carry the record with `/flow:revise`
   when the user judges that none of the listed commits affects it;
 - failing non-required checks → check whether the pull request causes the failure;
-- items `Review Points` leaves for the reviewer → the reviewer decides each item, and
-  `/flow:revise` moves a decided one to `Design Decisions`.
+- an open item → the reviewer decides it, and `/flow:revise` moves a decided one to
+  `Design Decisions`. The reviewer can also call it only a place to look at, or wrong or out of date:
+  `/flow:revise` then puts it in `Review Points`, adding Open Items when the body has none so that it
+  stops counting, or corrects or removes it.
+
+Then, when the body has an Open Items section, list its `Review Points` items under their own heading,
+as places to look at closely, saying that being listed does not affect the verdict. Leave the list out when there
+is none.
 
 Then list the criteria verified by a current record, each with who ran it and the commit, and
 for a carried record also the commit it was carried to and the reason.
