@@ -15,7 +15,7 @@ Requires Python 3.9 or later (standard library only). git is optional: outside a
 
 ## Status
 
-v1 is in progress. This version has `lint` and `inspect`. `audit` follows; the design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
+v1 is in progress. This version has `lint`, `inspect` and `audit`; `ablate` and `probe` are not available yet. The design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
 
 ## Skills
 
@@ -50,6 +50,37 @@ Severity and kind are fixed per check, not chosen by the judge. Each finding's `
 
 `scripts/inspection.py` runs in three steps: `prepare DIR` writes a run directory with one prompt per unit, `check RUN` validates the judges' replies so a unit can be sent back once, and `finish RUN` writes the report. `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
 
+### `/harness-keeper:audit`
+
+Runs inspect (which runs lint's checks), groups the findings that one change fixes, and writes one report with those groups. Then it shows every issue draft in full and asks once whether to file them all; nothing is filed without that answer. It never changes the harness. Besides git, the only program the scripts start is gh, for read-only calls; the issues are created by the skill itself, one `gh api` call per draft, so the user's own permission rules apply to them.
+
+How it files depends on the project:
+
+| Mode | When | What happens |
+|---|---|---|
+| `github` | `origin` is on github.com and gh can read its open issues | Drafts are filed as issues in that repository after approval |
+| `files` | No git, no `origin`, or another host (GitHub Enterprise included) | Drafts are written as Markdown only |
+| `disabled` | `origin` is on github.com but gh is missing or fails, or the drafts cannot be written | No drafts; the report is still written, with the reason |
+
+It never files `ablate` candidates, rejected findings, findings on files git does not track (outside git: on `settings.local.json` or `CLAUDE.local.md`), or a finding whose ID an open issue already carries. Only issues opened by the repository's owner, members or collaborators count; an issue holding a finding of the same check on the same files under another ID is shown next to the draft, not skipped.
+
+Each issue body ends with its findings as JSON, in a collapsed block:
+
+````markdown
+<details>
+<summary>harness-keeper findings</summary>
+
+```json
+{"schema_version":1,"producer":"audit","generated_at":"...","plugin_commit":"...","repo":{"head":"...","dirty":false},"findings":[...]}
+```
+
+</details>
+````
+
+The JSON is one line, with `<`, `>`, `&` and `` ` `` escaped, so the block cannot be broken by a quote. A body longer than GitHub's 65,536 characters is split into issues titled `(1/n)`, `(2/n)`; a single finding longer than that stays in the report only.
+
+`scripts/audit.py` runs after inspection.py's `prepare` and `check`: `merge RUN` merges the findings and looks up the open issues, and `finish RUN` repairs the groups the model wrote, writes the report, and writes the drafts into `<report>.issues/` beside it (`<n>.md` for reading, and `<n>.json`, the request body for GitHub, in `github` mode). `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
+
 ## Reports
 
 Each run writes one report as a JSON and Markdown pair, named by its UTC time, under `.claude/harness-keeper/reports/` of the git toplevel. A linked worktree keeps its own reports, which go away with it. The Markdown shows, in order: summary counts, coverage (which checks ran, and why the others did not), findings by severity, `ablate` candidates, and the number of rejected candidates.
@@ -67,6 +98,7 @@ The plugin never edits `.gitignore`. When the reports directory is not ignored, 
 | `scripts/report.py` | Validates a draft report, gives each finding a stable ID, writes the pair, and finds the latest report (`write`, `latest`) |
 | `scripts/lint.py` | Runs the checks in `scripts/lint_checks/` and writes a `lint` report |
 | `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; the checks the judges apply are in `scripts/inspect_checks.md` |
+| `scripts/audit.py` | Merges an inspect run with the open GitHub issues, and writes an `audit` report and its issue drafts |
 
 The plugin's PreToolUse hook lets a skill run its own scripts without a permission prompt in later turns.
 

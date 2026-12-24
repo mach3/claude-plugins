@@ -140,6 +140,75 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(report.validate(draft([finding(id=report.finding_id(f))])), [])
 
 
+TOKEN = "ghp_" + "a1b2c3d4e5f6g7h8"
+
+
+class RedactionTest(unittest.TestCase):
+    def test_every_text_field_and_group_is_written_redacted(self):
+        repo = Repo()
+        self.addCleanup(repo.close)
+        leaky = finding(title="uses " + TOKEN, evidence="token " + TOKEN,
+                        suggestion={"action": "add", "detail": "drop " + TOKEN,
+                                    "reduction_rejected": "keeps " + TOKEN},
+                        locations=[{"file": "CLAUDE.md", "line": 1, "quote": "key " + TOKEN}])
+        clean = report.redact_finding(copy.deepcopy(leaky))
+        d = dict(draft([leaky]), groups=[{"title": "Fix " + TOKEN, "reason": "Has " + TOKEN,
+                                         "findings": [report.finding_id(clean)]}])
+        written = report.write_report(d, cwd=repo.root)
+        text = read(written["json"]) + read(written["markdown"])
+        self.assertNotIn(TOKEN, text)
+        self.assertEqual(text.count("<redacted>"), 12)
+
+    def test_a_redacted_and_an_unredacted_draft_get_the_same_ids(self):
+        leaky = at(finding(), quote="key " + TOKEN)
+        clean = at(finding(), quote="key <redacted>")
+        written = [f["id"] for f in report.prepare(draft([leaky]))[1]]
+        self.assertEqual(written, [f["id"] for f in report.prepare(draft([clean]))[1]])
+        self.assertEqual(written, [report.finding_id(leaky)])
+
+
+class GroupsTest(unittest.TestCase):
+    def setUp(self):
+        self.defect = finding()
+        self.ablate = finding(check="C7", kind="ablate_candidate", severity="info", title="a")
+        self.rejected = finding(check="C1", status="rejected", title="r")
+        self.ids = {"defect": report.finding_id(self.defect),
+                    "ablate": report.finding_id(self.ablate),
+                    "rejected": report.finding_id(self.rejected)}
+
+    def problems(self, *groups):
+        return report.validate(dict(draft([self.defect, self.ablate, self.rejected]),
+                                    groups=list(groups)))
+
+    def group(self, **changes):
+        g = {"title": "Fix the scripts", "reason": "One edit fixes both",
+             "findings": [self.ids["defect"]]}
+        g.update(changes)
+        return g
+
+    def test_a_valid_group(self):
+        self.assertEqual(self.problems(self.group()), [])
+
+    def test_each_invalid_group_is_reported(self):
+        cases = {
+            "unknown id": (self.group(findings=["D1-00000000"]), "not a shown defect"),
+            "ablate id": (self.group(findings=[self.ids["ablate"]]), "not a shown defect"),
+            "rejected id": (self.group(findings=[self.ids["rejected"]]), "not a shown defect"),
+            "multi-line title": (self.group(title="Fix\nthe scripts"), "title"),
+            "long title": (self.group(title="x" * 257), "title"),
+            "empty findings": (self.group(findings=[]), "non-empty list"),
+            "no reason": (self.group(reason=" "), "reason"),
+        }
+        for kind, (g, fragment) in cases.items():
+            with self.subTest(kind=kind):
+                problems = self.problems(g)
+                self.assertTrue(any(fragment in p for p in problems), problems)
+
+    def test_an_id_in_two_groups(self):
+        problems = self.problems(self.group(), self.group(title="Again"))
+        self.assertTrue(any("already in groups[0]" in p for p in problems), problems)
+
+
 class MergeTest(unittest.TestCase):
     def test_identical_findings_merge_their_locations(self):
         repo = Repo()
@@ -309,6 +378,14 @@ class MarkdownTest(unittest.TestCase):
                                     "## Ablate candidates", "## Rejected"])
         self.assertIn("| M1 | skipped | only 3 local sessions (need 10) |", text)
         self.assertIn("| C16 | not_available | probe is not installed |", text)
+
+    def test_a_skill_that_is_not_available_is_named_under_coverage(self):
+        report_ = {"producer": "audit", "generated_at": "2026-12-20T10:00:00Z",
+                   "repo": {"root": ".", "head": None, "dirty": None}, "coverage": [],
+                   "findings": [], "scope": {"unavailable": {"ablate": "not in this version"}}}
+        text = report.render_markdown(report_)
+        self.assertIn("Not available: ablate (not in this version)",
+                      text[text.index("## Coverage"):text.index("## Findings")])
 
     def test_findings_by_severity(self):
         text = self.render([finding(check="C1", severity="info", title="i"),

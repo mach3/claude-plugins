@@ -20,21 +20,15 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inspection.py prepare <scratchpad>
 
 It runs lint's checks and prints `{"run", "units": [{"unit", "prompt", "result"}]}`. On exit 2, report stderr as the cause and stop.
 
-## 2. Judge
+## 2. Judge and check
 
-Read every `prompt` file. Then launch one Agent call per unit, all in one message, in the foreground (`run_in_background: false`): `subagent_type` `harness-keeper:inspector`, and the prompt file's whole text as the prompt. Add nothing to it; the judges must not learn what you expect.
-
-For each reply, take its fenced `json` block and write it with the Write tool to that unit's `result` path, unchanged: do not fix, reformat or summarize it. When a reply has no JSON block, write nothing for that unit.
-
-## 3. Check
+Read `${CLAUDE_PLUGIN_ROOT}/skills/inspect/judging.md` and follow it. Its check command is:
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inspection.py check <run>
 ```
 
-It prints each unit's `status` and `problems`. For each unit with `problems` or `missing`, launch one new inspector, once, with the unit's prompt followed by a section `## Your previous reply` holding the reply (when there was one) and `## Problems to fix` listing the problems, and write its JSON block to the same `result` path. Launch all of these in one message. Do not send a unit back a second time: what still fails is dropped in step 4.
-
-## 4. Finish
+## 3. Finish
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inspection.py finish <run>
@@ -45,7 +39,7 @@ It writes one report holding lint's and inspect's findings and prints `{"json", 
 - **Exit 0 or 1**: the report was written; 1 means it shows at least one `error` finding. Go on.
 - **Exit 2**: no report was written. Report stderr as the cause and stop. Do not read an older report in its place.
 
-## 5. Summarize
+## 4. Summarize
 
 Read the Markdown report at the `markdown` path. Report in this order:
 
