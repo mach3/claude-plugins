@@ -154,8 +154,8 @@ def _strings(value, path):
         for key, item in value.items():
             yield from _strings(item, join_path(path, key))
     elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item, path)
+        for i, item in enumerate(value):
+            yield from _strings(item, join_path(path, i))
 
 
 def p6(h):
@@ -164,7 +164,7 @@ def p6(h):
         for path, text in _strings(h.json_value(rel), ""):
             if PERSONAL_PATH.search(text):
                 out.append(finding("P6", "warning", "Shared settings hold a personal absolute path",
-                                   [(rel, None, json_quote(path, text))],
+                                   [(rel, None, path)],
                                    "The path exists only on one person's machine.",
                                    "Use $CLAUDE_PROJECT_DIR or a relative path, or move the "
                                    "entry to a local settings file."))

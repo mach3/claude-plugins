@@ -68,6 +68,8 @@ def load_json(path):
 
 
 def join_path(path, key):
+    if isinstance(key, int):
+        return "%s[%d]" % (path, key)
     return "%s.%s" % (path, key) if path else key
 
 
@@ -87,9 +89,9 @@ def finding(check, severity, title, locations, evidence, detail):
 
 def json_quote(path, value):
     """Whole, never shortened: report.py derives a finding's ID from its quotes, so a cut
-    quote gives two different values one ID and the report is rejected."""
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    return "%s: %s" % (path, text)
+    quote gives two different values one ID and the report is rejected. The value can be a
+    secret; a check that does not need it quotes the path alone."""
+    return "%s: %s" % (path, value)
 
 
 class Markdown:
@@ -211,7 +213,7 @@ def parse_json(text):
     try:
         return JsonFile("ok", json.loads(text))
     except (ValueError, RecursionError) as e:
-        line, message = getattr(e, "lineno", None), str(e)
+        line, message = getattr(e, "lineno", None), getattr(e, "msg", str(e))
     try:
         return JsonFile("trailing", json.loads(TRAILING_COMMA.sub(r"\1", text)), line, message)
     except (ValueError, RecursionError):

@@ -92,13 +92,18 @@ class Project:
         return result.returncode, out, result.stderr
 
     def report(self, test, *args):
-        code, out, err = self.lint(*args)
-        test.assertIn(code, (0, 1), err)
-        with open(out["json"], encoding="utf-8") as f:
-            return json.load(f)
+        return written(test, self, *args)[0]
 
     def close(self):
         self.tmp.cleanup()
+
+
+def written(test, p, *args):
+    """Lint p; its parsed report, and the raw text of the JSON and Markdown files together."""
+    code, out, err = p.lint(*args)
+    test.assertIn(code, (0, 1), err)
+    raw = read(out["json"])
+    return json.loads(raw), raw + read(out["markdown"])
 
 
 def of(report, check):
@@ -118,6 +123,19 @@ def lint(test, files=None, **kwargs):
 
 def lint_report(test, files=None, **kwargs):
     return lint(test, files, **kwargs)[1]
+
+
+# No known token prefix, so report.redact does not mask it.
+SECRET = "hunter2hunter2"
+
+
+def report_without_secret(test, files):
+    """The lint report of a fixture project, after asserting that SECRET is nowhere in it."""
+    p = Project(files)
+    test.addCleanup(p.close)
+    r, raw = written(test, p)
+    test.assertNotIn(SECRET, raw)
+    return r
 
 
 def quotes(report, check):

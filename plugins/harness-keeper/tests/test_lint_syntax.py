@@ -1,6 +1,7 @@
+import json
 import unittest
 
-from helpers import coverage, lint, of
+from helpers import SECRET, coverage, lint, of, quotes, report_without_secret
 
 
 class S1Test(unittest.TestCase):
@@ -8,6 +9,18 @@ class S1Test(unittest.TestCase):
         _, r = lint(self, {".claude/settings.json": '{\n  "model": \n}\n'})
         [f] = of(r, "S1")
         self.assertEqual((f["severity"], f["locations"][0]["line"]), ("error", 3))
+
+    def test_the_line_that_does_not_parse_is_not_quoted(self):
+        r = report_without_secret(self, {
+            ".mcp.json": '{\n  "a": 1\n  "DB_PASS": "%s"\n}\n' % SECRET})
+        [f] = of(r, "S1")
+        self.assertEqual(f["locations"], [{"file": ".mcp.json", "line": 3, "quote": ""}])
+        self.assertIn("Expecting ',' delimiter", f["evidence"])
+
+    def test_a_line_with_a_trailing_comma_is_not_quoted(self):
+        r = report_without_secret(self, {
+            ".claude/settings.json": '{"env": {"DB_PASS": "%s",}}' % SECRET})
+        self.assertEqual([f["severity"] for f in of(r, "S1")], ["warning"])
 
     def test_json_nested_too_deep_to_parse_is_an_error(self):
         _, r = lint(self, {".claude/settings.json": "[" * 200000})
@@ -47,20 +60,34 @@ class S2Test(unittest.TestCase):
 }"""})
         found = {f["locations"][0]["quote"]: f["severity"] for f in of(r, "S2")}
         self.assertEqual(found["modell"], "warning")
-        self.assertEqual(found["cleanupPeriodDays: thirty"], "error")
-        self.assertEqual(found["permissions.allow: Bsh(git status)"], "warning")
-        self.assertEqual(found["permissions.defaultMode: sometimes"], "warning")
+        self.assertEqual(found["cleanupPeriodDays"], "error")
+        self.assertEqual(found["permissions.allow[0]"], "warning")
+        self.assertEqual(found["permissions.defaultMode"], "warning")
         self.assertEqual(found["hooks.PreToolUs"], "warning")
-        self.assertIn("hooks.Stop.hooks", found)
+        self.assertIn("hooks.Stop[0].hooks", found)
 
     def test_a_missing_required_key_is_an_error(self):
         _, r = lint(self, {".claude/settings.json":
                            '{"hooks": {"Stop": [{"matcher": ""}]}}'})
         found = {f["locations"][0]["quote"]: f["severity"] for f in of(r, "S2")}
-        self.assertEqual(found, {"hooks.Stop.hooks": "error"})
+        self.assertEqual(found, {"hooks.Stop[0].hooks": "error"})
 
-    def test_values_that_quote_alike_are_one_finding(self):
-        _, r = lint(self, {".claude/settings.json": '{"permissions": {"allow": [" 1", 1]}}'})
+    def test_values_are_never_quoted(self):
+        r = report_without_secret(self, {".claude/settings.json": json.dumps({
+            "env": {"PIN": [SECRET]},
+            "permissions": {"allow": ["DB_PASS=%s psql:*" % SECRET], "defaultMode": SECRET},
+            "hooks": {"Stop": [{"hooks": [{"type": "command", "cmd": SECRET}]}]}})})
+        self.assertEqual(quotes(r, "S2"), ["env.PIN", "hooks.Stop[0].hooks[0]",
+                                           "permissions.allow[0]", "permissions.defaultMode"])
+
+    def test_each_bad_item_of_a_list_is_its_own_finding(self):
+        _, r = lint(self, {".claude/settings.json":
+                           '{"permissions": {"allow": ["Bash()", "Read", "Bash(a"]}}'})
+        self.assertEqual(quotes(r, "S2"), ["permissions.allow[0]", "permissions.allow[2]"])
+
+    def test_paths_that_redact_alike_are_one_finding(self):
+        _, r = lint(self, {".claude/settings.json": json.dumps({"extraKnownMarketplaces": {
+            "sk-frontend-tools": {"source": 5}, "sk-internal-tools": {}}})})
         self.assertEqual([f["severity"] for f in of(r, "S2")], ["error"])
 
     def test_clean(self):
