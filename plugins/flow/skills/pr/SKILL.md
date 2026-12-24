@@ -58,7 +58,7 @@ Collect, read-only:
 - the conversation in this session, when the work was done here — decisions taken and why, alternatives rejected, constraints the user imposed, deliberate scope exclusions, and pitfalls discovered;
 - the `/flow:polish` report in this session, when there is one (directly or from `/flow:build`) — review findings not applied with their reason, off-list tests flagged and critical gaps left over the caps from `/flow:test-essentials`, and checks skipped with their residual risk.
 
-The diff says what changed; the issue and the conversation say why. Prefer the conversation where the two disagree, since it reflects decisions made during implementation. When the work was not done in this session, draft from the issue, commits, and diff, and omit sections that would be speculation.
+The diff says what changed; the issue and the conversation say why. Prefer the conversation where the two disagree, since it reflects decisions made during implementation. When the work was not done in this session, draft from the issue, commits, and diff, and omit sections that would be speculation, other than `Review Points` and `Open Items`.
 
 Check each completion criterion in the issue against the diff and the verification actually performed. In `Verification`, state which criteria are met and how, and list any that are not met or not verified. If a criterion is not met, use `Refs #N` instead of `Closes #N` unless the user decides otherwise.
 
@@ -80,7 +80,7 @@ ref: PROJ-123
 
 ## Design Decisions
 
-- (Decision and its reason. Include rejected alternatives and deliberate scope exclusions.)
+- (Decision and its reason. Include rejected alternatives, and scope exclusions the user, the issue or its plan decided.)
 
 ## Breaking Changes
 
@@ -88,25 +88,30 @@ ref: PROJ-123
 
 ## Verification
 
-- (Commands run and their results; records of live checks; anything not verified and why.)
+- (Commands run and their results; records of live checks; completion criteria not verified and why.)
 
 ## Review Points
 
-- (Open questions and unresolved items only.)
+- (A place the reviewer should look at closely, and why.)
+
+## Open Items
+
+- (What still needs a decision: an open question, a review finding not applied, a skipped check and its residual risk, a limit nobody but the agent decided.)
 ```
 
 Rules:
 
 - Emit the header lines only for identifiers actually found in the branch name; omit each line otherwise. Write `ref:` only for a ticket prefix, and when `confirm_prefix` is true, ask the user first whether it is a ticket (a word such as `UTF-8` looks like one). Use `Closes #N` only when the pull request completes the issue; use `Refs #N` when it does not.
-- Omit `Design Decisions` when the conversation holds no material, and `Breaking Changes` when there are none. Keep the other sections.
+- Omit `Design Decisions` when the conversation holds no material, and `Breaking Changes` when there are none. Keep the other sections, with `- None.` under `Review Points` or `Open Items` when it has no item. This rule is for the template above only.
+- Sort items between `Review Points` and `Open Items`, and word their headings, as the `## Review Points and Open Items` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md` says.
+- In a body filled from the repository's template, follow that section's **Headings** and **Writing** rules, and append a section they add at the end. Open items go under `Open Items` even when the template has a similar section under another name, such as `Known issues`.
 - Record final decisions, not the path to them, unless a reversal itself is useful to the reviewer.
-- List every unresolved item from the `/flow:polish` report in `Review Points`, so reviewers and `/flow:gate` can see it. When the report is not in this session, do not reconstruct it.
-- Keep decisions out of `Review Points`: what the user has decided, scope exclusions included, goes in `Design Decisions`. `/flow:gate` lists every `Review Points` item as one the reviewer still has to decide.
+- List every item from the `/flow:polish` report that belongs in `Open Items`, so reviewers and `/flow:gate` can see it. When the report is not in this session, do not reconstruct it. A check skipped outside `/flow:polish`, such as in `/flow:build`, goes there too, and so does a limit or scope exclusion that only the agent chose. A completion criterion with no live check does not: it stays in `Verification` only.
 - Use the language of the repository's existing pull requests; default to the user's language. In Japanese, head the verification section `検証方法`, one of the headings `/flow:gate` reads records under.
 
 ## 4. Present for approval
 
-Show the complete proposed operation: repository, base and head branches, title, the full rendered body, and any labels, reviewers, assignees, or draft flag the user requested. Then ask for explicit approval.
+Show the complete proposed operation: repository, base and head branches, title, the full rendered body, and any labels, reviewers, assignees, or draft flag the user requested. When no `/flow:polish` report is in this session, say so, and ask whether it left anything open that belongs in `Open Items`. Then ask for explicit approval, saying that the reply has to answer that question too. If an approval leaves it unanswered, ask it again alone, and do not create the pull request until it is answered, because an unanswered question would be published as `- None.`. An answer that nothing is open completes that approval. Any other answer changes the draft: what was left open goes in `Open Items`, and so does an answer that the user does not know or that `/flow:polish` did not run, as a skipped check with its residual risk. Once answered, do not ask it again with the revised draft.
 
 The request to open a pull request is not approval of a draft the user has not seen. Any requested edit invalidates prior approval: apply it, show the entire revised draft, and ask again.
 
