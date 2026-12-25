@@ -77,10 +77,12 @@ flowchart TD
     subgraph S7["7. Defect review"]
         reviewQ{"Rerun scope.py<br/>code, test, doc or config in A ∪ D?"}
         reviewQ -- "No" --> reviewNo["Record A and D"]
-        reviewQ -- "Yes" --> review["/code-review high<br/>criteria: intent and base"] --> triage["Verify each finding<br/>fix what the code confirms / investigate the unresolved<br/>out of scope or needs a decision: report"]
-        triage --> recheck2["Check the task diff, rerun the affected checks"]
+        reviewQ -- "Yes" --> review["/code-review high --include-nits --max-findings all<br/>criteria: intent and base"] --> t0["Record tree T0 (worktree_tree.py)"]
+        t0 --> triage["Verify each finding, nit included<br/>fix what the code confirms / investigate the unresolved<br/>nit: only when shown, met in realistic use, and small to fix<br/>the rest: report, marking what still needs a decision"]
+        triage --> addTest["Fix that adds a behavior no test guards, here as in every step:<br/>failing test first, or record it as untested"]
+        addTest --> recheck2["Check the task diff, rerun the affected checks"]
         recheck2 --> material{"Did fixes materially change control flow, contracts,<br/>persistence, concurrency, security or tests?"}
-        material -- "Yes" --> review2["Closing /code-review high (once)<br/>apply and verify safe findings"]
+        material -- "Yes" --> t1["Record tree T1"] --> review2["Closing /code-review medium --include-nits --max-findings all (once)<br/>target: git diff T0 T1 on the edited files<br/>no tree: the files and a description of each fix<br/>same rules for its findings"]
     end
 
     reviewNo --> s6
@@ -90,8 +92,9 @@ flowchart TD
     subgraph S8["8. Final verification and report"]
         s6["Excluded unchanged, nothing staged or committed, branch unchanged<br/>final checks"] --> rescan{"Did the scan run?"}
         rescan -- "Yes" --> rescan2["Rerun fallow audit<br/>handle or report new findings"]
-        rescan -- "No" --> report
-        rescan2 --> report["Report<br/>changes stay uncommitted"]
+        rescan -- "No" --> unseen
+        rescan2 --> unseen["Record tree T2, list the fixes no review has seen<br/>T1..T2 when the closing pass ran, T0..T2 when not<br/>no tree or step 7 skipped: from the edits made"]
+        unseen --> report["Report<br/>changes stay uncommitted"]
     end
 
     report --> done(["Done"])

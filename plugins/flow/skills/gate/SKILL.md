@@ -221,21 +221,24 @@ Two sections of the pull request body tell the reviewer what is left to them. `/
 and `/flow:revise` updates them; they follow this section.
 
 - **Review Points** (`レビューポイント`): the places the reviewer should look at closely, each with
-  the reason. Being listed here does not affect the verdict; a false claim about the code still is an
-  inaccurate body statement.
+  the reason. A fix that `/flow:polish` reports no review has seen is one: name the file and what it
+  changed, and give that as the reason. Being listed here does not affect the verdict; a false claim
+  about the code still is an inaccurate body statement.
 - **Open Items** (`未解決の項目`): what still needs a decision. Each item is an **open item**, which is a
   want item. It holds:
   - open questions;
   - review findings that were not applied and still need a decision, not those the code refuted or a
     decision settled;
   - tests flagged for the user to decide, such as candidate removals;
-  - critical test gaps left;
+  - critical test gaps left, and behaviors a `/flow:polish` fix added without a test;
   - skipped checks, with their residual risk. A completion criterion with no live check is not one of
     them: it stays in the verification section only;
-  - limits the agent accepted that neither the user, the issue nor its plan decided.
+  - limits the agent accepted that neither the user, the issue nor its plan decided;
+  - a **pending decision**: one the user has made that needs a change to the code or tests not made
+    yet. Its text records the decision and that the change is pending.
 
-What the user, the issue or its plan has decided, scope exclusions included, goes in neither section;
-it belongs in `Design Decisions`. A skill that writes an item and cannot tell whether it belongs in
+Anything else the user, the issue or its plan has decided, scope exclusions included, goes in neither
+section; it belongs in `Design Decisions`. A skill that writes an item and cannot tell whether it belongs in
 Review Points or Open Items puts it in Open Items.
 
 - **Headings**: a new heading is written in one of the two spellings above, whatever language the rest
@@ -340,7 +343,8 @@ Then list each want item with its evidence and the next action:
   `Carried` SHA as new, and say to re-run the check, or to carry the record with `/flow:revise`
   when the user judges that none of the listed commits affects it;
 - failing non-required checks → check whether the pull request causes the failure;
-- an open item → the reviewer decides it, and `/flow:revise` moves a decided one to
+- a pending decision → `/flow:revise` makes the change;
+- any other open item → the reviewer decides it, and `/flow:revise` moves a decided one to
   `Design Decisions`. The reviewer can also call it only a place to look at, or wrong or out of date:
   `/flow:revise` then puts it in `Review Points`, adding Open Items when the body has none so that it
   stops counting, or corrects or removes it.

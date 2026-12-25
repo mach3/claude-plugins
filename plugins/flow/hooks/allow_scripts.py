@@ -11,17 +11,25 @@ import shlex
 import sys
 
 SHELL_SYNTAX = set(";&|<>$`(){}*?[]!#~\\\n\r")
+QUOTED = re.compile(r"""'[^'\n\r]*'|("[^"]*")""")
 SCRIPT_PATH = re.compile(r"^(?:scripts|skills/[a-z0-9-]+/scripts)/[a-z0-9_]+\.py$")
 
 
+def has_shell_syntax(command):
+    # Double-quoted parts are matched too, and kept: the shell still expands
+    # what "'$(x)'" holds, so its inner quotes must not count as single quotes.
+    return bool(SHELL_SYNTAX & set(QUOTED.sub(lambda m: m.group(1) or "", command)))
+
+
 def allows(command, root):
-    if not isinstance(command, str) or not root or SHELL_SYNTAX & set(command):
+    if not isinstance(command, str) or not root or has_shell_syntax(command):
         return False
     try:
         argv = shlex.split(command)
     except ValueError:
         return False
-    if len(argv) < 2 or argv[0] != "python3":
+    # Python would run '-c<code>#/../../<script>' as code, though it resolves to a script.
+    if len(argv) < 2 or argv[0] != "python3" or argv[1].startswith("-"):
         return False
     root = os.path.realpath(root)
     script = os.path.realpath(argv[1])

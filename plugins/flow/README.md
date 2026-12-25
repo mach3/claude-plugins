@@ -63,13 +63,15 @@ Implements the plan from an issue (or a document or the conversation) on a new t
 
 The quality pass after implementing: a static scan (fallow, where the project uses it), `/simplify`, `/flow:comment-optimize`, `/flow:test-essentials`, `/flow:principles review`, and `/code-review`. Which steps run is decided by the kinds of the changed lines that `scripts/scope.py` reports, so a comment-only change skips the steps that have nothing to check, and the report names the kinds behind each skip. It verifies each finding before fixing it, and leaves the result uncommitted.
 
+`/code-review` runs at `high` on the whole change. When its fixes changed something that matters, such as control flow, contracts or tests, a closing pass at `medium` reviews only the diff those fixes made. Both passes also return the findings rated `nit`; one is fixed only when its failure can be shown, someone would meet it in realistic use, and the fix is small. The report lists every finding it did not apply with the reason, the fixes no review has seen, and the behaviors its fixes added without a test.
+
 #### `/flow:pr`
 
-Drafts a pull request from the branch's commits, its diff, the linked issue and the conversation, including why the changes were made. It checks the issue's completion criteria against what was verified, writes a criterion verified by a live check in this session as a record that `/flow:gate` can count, lists places to look at closely under Review Points and whatever still needs a decision under Open Items, and opens the pull request after you approve the exact draft. It never pushes.
+Drafts a pull request from the branch's commits, its diff, the linked issue and the conversation, including why the changes were made. It checks the issue's completion criteria against what was verified, writes a criterion verified by a live check in this session as a record that `/flow:gate` can count, lists places to look at closely under Review Points, the `/flow:polish` fixes no review has seen among them, and whatever still needs a decision under Open Items, and opens the pull request after you approve the exact draft. It never pushes.
 
 #### `/flow:revise`
 
-Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. It never replies to or resolves a thread.
+Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say, or when that `/flow:polish` run leaves fixes no review has seen, findings that need a decision or untested behaviors. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. It never replies to or resolves a thread.
 
 #### `/flow:gate`
 
@@ -149,6 +151,7 @@ The mechanical steps run as scripts, so they give the same answer every time:
 | `scripts/merge_issue_plan.py` | plan, revise | Puts the implementation plan into the issue body, replacing the existing plan block |
 | `scripts/branch_sync.py` | gate, commit, `stage.py` | Compares the current branch with its copy on origin: equal, ahead, behind, diverged, absent or unknown, and whether the working tree is dirty. Prints the default branch, asked from origin or read from origin/HEAD, which commit falls back to without a GitHub remote |
 | `scripts/stage.py` | next, build, pr, revise | Finds the stage of the work and the next step for `/flow:next`, and the steps a skill still lacks (`--for build`, `pr` or `revise`), from local git state and the issue and pull requests fetched with `curl`. It lists the GitHub responses it needs, with their URLs, in one `need` list |
+| `skills/polish/scripts/worktree_tree.py` | polish | Records the working tree (tracked files and the untracked ones named) as a git tree without touching the index, so the closing review and the report can take the diff of the fixes alone |
 | `skills/comment-optimize/scripts/snapshot.py` | comment-optimize | Keeps the original of each edited file and writes the run's changes as a reversible patch |
 | `skills/test-optimize/scripts/copy_tree.py` | test-optimize | Makes a fresh disposable copy per run, syncs edited tests into it, and checks that a mutation was restored |
 | `skills/test-optimize/scripts/ledger.py` | test-optimize | Records the mutation ledger and derives the kill matrix: zero-kill, subsumed and sole-killer tests, and which removals would leave a mutation undetected |
@@ -159,7 +162,7 @@ GitHub data reaches the scripts as files fetched with `curl`. The scripts never 
 
 ## Hook
 
-A skill's `allowed-tools` lets its scripts run without asking, but only until the turn ends: after you reply to an approval, or after a background task finishes, every script call would ask again. The plugin's PreToolUse hook (`hooks/allow_scripts.py`) allows a Bash command when the whole command is `python3` running one of this plugin's own scripts (`scripts/*.py` or `skills/*/scripts/*.py`) with plain arguments. Anything else, including any shell syntax such as `;`, `|`, `>` or `$`, is left to your permission rules and other hooks.
+A skill's `allowed-tools` lets its scripts run without asking, but only until the turn ends: after you reply to an approval, or after a background task finishes, every script call would ask again. The plugin's PreToolUse hook (`hooks/allow_scripts.py`) allows a Bash command when the whole command is `python3` running one of this plugin's own scripts (`scripts/*.py` or `skills/*/scripts/*.py`) with plain arguments. Anything else, including any shell syntax such as `;`, `|`, `>` or `$` outside single quotes, is left to your permission rules and other hooks.
 
 ## License
 
