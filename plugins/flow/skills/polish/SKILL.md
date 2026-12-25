@@ -203,10 +203,10 @@ as the steps below say, and name it in the final report.
 Invoke `/code-review` and follow it completely with the arguments
 `high --include-nits --max-findings all` (do not rely on the level or the limit reused from a
 previous invocation; without `--include-nits` it leaves its `nit` findings out of the result, a limit
-cuts the lowest-ranked ones, and nobody learns of either). Review the complete task-owned changes after simplification, comment
-optimization, test optimization, and the principles review, including the tests and fixes they
-added. Supply the intent and the base as review criteria, and require findings
-to be attributable to the task-owned changes rather than excluded ones.
+cuts the lowest-ranked ones, and nobody learns of either). Review the complete task-owned changes
+after simplification, comment optimization, test optimization, and the principles review, including
+the tests and fixes they added. Supply the intent and the base as review criteria, and require
+findings to be attributable to the task-owned changes rather than excluded ones.
 
 The code-review pass itself remains read-only. When its final report returns, resume this skill and,
 before any edit and even when there is nothing to fix, record tree T0.
@@ -260,9 +260,10 @@ test coverage, record tree T1 and run one focused closing `/code-review` pass wi
 git diff --no-ext-diff --no-textconv <T0> <T1> -- <pathspec>...
 ```
 
-with one pathspec per file edited in this step, written `':(top,literal)<path>'`. First list the
-files that diff holds, with `git -c core.quotePath=false diff --name-only` and the same trees and
-pathspecs: a fix missing from the diff would pass unreviewed. Give the pass:
+with one pathspec per file edited in this step, written `':(top,literal)<path>'`, or in double quotes
+when the path holds a `'`. First list the files that diff holds, with
+`git -c core.quotePath=false diff --name-only` and the same trees and pathspecs: a fix missing from
+the diff would pass unreviewed. Give the pass:
 
 - that `git diff` command as its target, with findings limited to what the diff changed;
 - the intent, and the rest of the task-owned changes as context only;
@@ -280,12 +281,12 @@ ran, run it again: simplification and review fixes can orphan exports or add dup
 new in-scope findings with the same verification, or report them.
 
 Then list the **fixes no review has seen**. After the last edit of this step, record tree T2 as in
-step 7. The list is what this workflow changed from T1 to T2 when the closing
-pass ran, and from T0 to T2 when it did not; `git diff <from> <T2>` shows it. When the step table
-skipped step 7 or a tree is missing, write the list from the edits made since the last review
-instead; with step 7 skipped, those are all the edits of this step. Add an edit you made in that time
-that the diff does not show, such as one in an untracked file the script was not given. Leave out what someone else
-changed in that time.
+step 7. The list is what this workflow changed from T1 to T2 when the closing pass ran, and from T0
+to T2 when it did not; `git diff <from> <T2>` shows it. When the step table skipped step 7 or a tree
+is missing, write the list from the edits made since the last review instead; with step 7 skipped,
+those are all the edits of this step. Add an edit you made in that time that the diff does not show,
+such as one in an untracked file the script was not given. Leave out what someone else changed in
+that time.
 
 Report concisely. A step skipped by the step table names the A and D it was decided on, for
 example `A=[comment] D=[comment]; step 6 needs code`.
