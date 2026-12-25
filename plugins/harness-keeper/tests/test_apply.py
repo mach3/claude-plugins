@@ -575,6 +575,16 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([f["flags"] for f in files.values()],
                          [["grants"]] * 4 + [["shared_document", "grants"]])
 
+    def test_only_an_imported_json_file_that_holds_commands_grants(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE + "@package.json\n@web/package.json\n@data.json\n",
+                         "package.json": "{}\n", "web/package.json": "{}\n",
+                         "data.json": "{}\n"})
+        a.prepare_findings(stored(TABS))
+        files = a.accept(fix([stored(TABS)["id"]],
+                             ["package.json", "web/package.json", "data.json"]))
+        self.assertEqual([f["flags"] for f in files.values()],
+                         [["shared_document", "grants"]] * 2 + [["shared_document"]])
+
     def test_the_file_a_harness_file_links_to_can_be_edited(self):
         a = Apply(self, {"docs/agents.md": CLAUDE, "docs/other.md": "Other.\n"})
         os.symlink("docs/agents.md", a.p.path("CLAUDE.md"))

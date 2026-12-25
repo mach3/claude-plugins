@@ -62,7 +62,7 @@ LINT_CHECKS = frozenset(name for name, _ in REGISTRY)
 # File systems may ignore case, so .claude/Settings.json can be opened as settings.json.
 GRANTING = [re.compile(p, re.IGNORECASE) for p in
             ["^%s$" % re.escape(rel) for rel in (".mcp.json",) + SETTINGS]
-            + [p.pattern for p in (SKILL, COMMAND, AGENT)]]
+            + [r"(^|/)package\.json$"] + [p.pattern for p in (SKILL, COMMAND, AGENT)]]
 ISSUE_NUMBER = re.compile(r"^[0-9]+$")
 ISSUE_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/([0-9]+)/?$")
 PLAN = "plan.json"
