@@ -72,7 +72,7 @@ class Unreadable(Exception):
     """A reply that holds no findings to judge."""
 
 
-def _sha256(path):
+def sha256(path):
     try:
         with open(path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
@@ -105,7 +105,7 @@ def split_files(sizes):
     return [sorted(files) for _, files in bins]
 
 
-def _sections():
+def check_sections():
     with open(CHECKS_FILE, encoding="utf-8") as f:
         text = f.read()
     sections, name = {}, None
@@ -200,7 +200,7 @@ def prepare(parent, cwd=None):
     except OSError as e:
         raise UsageError("cannot read the project layer: %s" % e)
     draft = build_draft(harness)
-    sections = _sections()
+    sections = check_sections()
     md = harness.md_files()
     sizes = {rel: _size(harness, rel) for rel in harness.files}
     file_checks = [c for c in FILE_CHECKS if in_git or c not in HISTORY_CHECKS]
@@ -218,7 +218,7 @@ def prepare(parent, cwd=None):
         unit["unit"] = "unit-%d" % n
     state = {
         "root": root, "in_git": in_git, "lint": draft, "candidates": candidates,
-        "hashes": {rel: _sha256(harness.abs(rel)) for rel in harness.files},
+        "hashes": {rel: sha256(harness.abs(rel)) for rel in harness.files},
         "sizes": sizes, "units": units,
         "history": _histories(root, md) if in_git else {},
     }
@@ -245,10 +245,10 @@ def load_state(run):
 class Files:
     """The current text of the files a unit may quote, read once per phase."""
 
-    def __init__(self, state):
-        self.root = state["root"]
-        self.in_git = state["in_git"]
-        self.scope = set(state["hashes"])
+    def __init__(self, root, in_git, scope):
+        self.root = root
+        self.in_git = in_git
+        self.scope = set(scope)
         self._text = {}
         self._tracked = None
 
@@ -407,7 +407,7 @@ def review(run):
     """Check every unit; returns (state, files, results) where results maps a unit name to
     {status, problems, findings, judgments, dropped}."""
     state = load_state(run)
-    files = Files(state)
+    files = Files(state["root"], state["in_git"], state["hashes"])
     results, seen = {}, {}
     for f in state["lint"]["findings"]:
         seen[report.finding_id(f)] = "lint"
@@ -529,7 +529,7 @@ def merge(run):
     state, files, results = review(run)
     dropped = sum(r["dropped"] for r in results.values())
     changed = sorted(rel for rel, digest in state["hashes"].items()
-                     if _sha256(os.path.join(state["root"], *rel.split("/"))) != digest)
+                     if sha256(os.path.join(state["root"], *rel.split("/"))) != digest)
     lint_findings = [dict(f) for f in state["lint"]["findings"]]
     lint_places = {(f["check"], loc["file"], loc["line"])
                    for f in lint_findings for loc in f["locations"]}
