@@ -71,7 +71,7 @@ Then run:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/apply.py plan <run>
 ```
 
-It prints `{"problems", "files": [{"path", "exists", "flags"}], "backup"}`. While `problems` is not empty, correct `plan.json` and run it again. A finding whose file is refused goes to `dropped` with the reason.
+It prints `{"problems", "files": [{"path", "exists", "flags"}], "backups"}`. While `problems` is not empty, correct `plan.json` and run it again. A finding whose file is refused goes to `dropped` with the reason.
 
 ## 3. Ask once
 
@@ -84,16 +84,16 @@ Otherwise show, in this order:
    - `untracked`: git does not track the file, so it cannot restore it;
    - `uncommitted`: it has uncommitted changes, which git cannot restore;
    - `no_git`: the project is not in git;
-   - `shared_document`: it is not only harness: `CLAUDE.md` imports it, and people read it too;
+   - `shared_document`: it is not only harness: `CLAUDE.md` imports it, or a harness file is a symlink to it, and people read it too;
    - `grants`: the file can change what Claude Code may run. Show exactly what changes: the lines removed and the lines added, or the whole text of a new script. In a skill, command or agent file, this is needed only for its frontmatter, except `name` and `description`, and for body lines that run a command when the file loads (an exclamation mark right before a code span, or right after the backticks that open a fence).
 3. The files each fix deletes.
-4. `backup`, when it is not null: copies of the files git cannot restore. Say that the scratchpad is temporary.
+4. `backups`, when it is not empty: directories with copies of the files git cannot restore. `backup` holds them as they were the first time a plan was accepted, and `backup-<n>` those that had other text the nth time. Say that the scratchpad is temporary.
 5. What is not applied: `manual` findings with the steps the user has to take, then `dropped`, `stale`, `unchecked`, `unjudged`, `ablate` and `invalid` ones in one line each with the reason.
-   - A literal secret (M3): set the variable outside the file, replace the value with `${VAR}`, and rotate the secret if the file was ever committed or shared. Do not offer to do it, and do not read the file.
+   - A literal secret (M3), with the key its reason names: set the variable outside the file, replace the value with `${VAR}`, and rotate the secret if the file was ever committed or shared. Do not offer to do it, and do not read the file.
    - Another finding in a file that holds a secret, or that cannot be checked for one: fix the secret or the file's syntax first, then run `/harness-keeper:audit` again.
    - A tracked `settings.local.json` (P5): `git rm --cached .claude/settings.local.json`, and an entry in `.gitignore`.
 
-Then ask one question: apply all the fixes, only some of them by number, or none. When the user changes a fix instead, rewrite `plan.json`, run `plan` again, and ask again with the new list.
+Then ask one question: apply all the fixes, only some of them by number, or none. When the user changes a fix instead, rewrite `plan.json`, run `plan` again, and ask again with the new list. Do not run `plan` after the edits have begun.
 
 ## 4. Edit
 
@@ -107,16 +107,17 @@ Pass the numbers of the approved fixes:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/apply.py verify <run> <n> <n>...
 ```
 
-It prints `{"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered", "outside_plan", "judge"}`.
+It prints `{"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered", "outside_plan", "broken", "judge"}`.
 
 When `judge` is not null, launch one Agent call in the foreground (`run_in_background: false`): `subagent_type` `harness-keeper:inspector`, and the whole text of the `judge.prompt` file as the prompt. Add nothing to it; the judge must not learn what you changed. Take the fenced `json` block of its reply and write it with the Write tool to `judge.result`, unchanged. When the reply has no JSON block, write `{}`, which leaves its findings `unchecked`; do not launch a second inspector. Then run the same `verify` command again.
 
-When an approved finding `remains`, correct it once, within its approved fix and that fix's files, and verify again the same way. What the user approved as exact lines must not change without asking. Do not correct a second time, and do not fix what is under `new` or `uncovered`.
+When an approved finding `remains`, or `broken` names a file, correct all of it once, within the approved fixes and their files, and verify again the same way. `broken` names files your edits left unparsable: repair only the syntax or the encoding. You may read and edit such a file for that, because it was checked for secrets before the edits. What the user approved as exact lines must not change without asking, except to repair that syntax. Do not correct a second time, and do not fix anything else that is under `new` or `uncovered`.
 
 ## 6. Report
 
 1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed.
 2. `new`: problems lint reports only since the edits. `uncovered`: older problems that a check which could not run before now shows.
 3. `outside_plan`: files that changed although no approved fix names them. Someone else may have changed them; say "changed outside the plan".
-4. The files you changed, the backup directory when there is one, and that nothing was committed.
-5. For an issue: that it was not closed or changed.
+4. Any file still in `broken`, first of all: Claude Code cannot read it until its syntax is repaired.
+5. The files you changed, the backup directories when there are any, and that nothing was committed.
+6. For an issue: that it was not closed or changed.

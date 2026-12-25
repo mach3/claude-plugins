@@ -35,7 +35,6 @@ sys.stdout.write(open(path).read())
 
 
 def stored(raw, **changes):
-    """raw, a judge's finding, as a report holds it."""
     f = {"check": raw["check"], "source": "inspect", "severity": "warning", "kind": "defect",
          "status": "open", "title": raw["title"], "evidence": raw["evidence"],
          "locations": [dict(loc, line=None) for loc in raw["locations"]],
@@ -87,7 +86,6 @@ class Apply:
         return self.prepare(self.report(*findings))
 
     def prepare_lint(self):
-        """prepare from a fresh lint report; returns the records by check."""
         self.p.report(self.test)
         self.prepare()
         out = {}
@@ -112,7 +110,6 @@ class Apply:
         return self.call("verify", self.dir, *map(str, numbers or (1,)))
 
     def raw_run(self):
-        """Every file of the run directory, as one text."""
         return "".join(read(os.path.join(base, name))
                        for base, _, names in os.walk(self.dir) for name in names)
 
@@ -199,6 +196,47 @@ class SourceTest(unittest.TestCase):
         self.assertIsNone(out["source"]["title"])
         self.assertNotIn(SECRET, json.dumps(out) + self.a.raw_run())
 
+    def test_an_invalid_finding_hides_the_title_only_when_a_file_is_guarded(self):
+        body = audit.issue_block(
+            ENVELOPE, [self.f, stored(TABS, id="C1-00000000"), {"check": "C1"}])
+        self.issue(body=body)
+        out = self.a.prepare("7")
+        self.assertEqual((out["counts"]["invalid"], out["source"]["title"]), (2, "Fix the rules"))
+        self.assertIn("## Fix the rules", read(out["findings"]))
+        self.a.p.write(".mcp.json", SecretTest.LITERAL)
+        out = self.a.prepare("7")
+        self.assertIsNone(out["source"]["title"])
+        self.assertNotIn("Fix the rules", self.a.raw_run())
+
+    def test_a_finding_that_may_be_an_invalid_m3_hides_the_title(self):
+        m3 = lint_finding("M3", ".mcp.json", "mcpServers.db.env.DB_PASSWORD", id="M3-00000000")
+        for bad in (m3, dict(m3, check="M33"), dict(m3, check=None), "M3"):
+            with self.subTest(bad=bad):
+                self.issue(title="Drop %s" % SECRET, body=audit.issue_block(ENVELOPE, [bad]))
+                out = self.a.prepare("7")
+                self.assertEqual(out["counts"]["invalid"], 1)
+                self.assertNotIn(SECRET, json.dumps(out) + self.a.raw_run())
+
+    def test_an_issue_does_not_take_over_an_entry_it_leaves_out(self):
+        rel, rules = ".claude/settings.json", ["Read(/Users/ann/a/x)", "Read(/Users/ann/b/x)"]
+        self.a.p.write(rel, settings(permissions={"allow": rules}))
+        second = self.a.prepare_lint()["P6"][1]["finding"]
+        self.issue(body=audit.issue_block(ENVELOPE, [second]))
+        self.a.p.write(rel, settings(permissions={"allow": rules[:1]}))
+        self.a.prepare("7")
+        record, = self.a.state["records"]
+        self.assertEqual(record["status"], "stale")
+        self.assertIn("run audit again", record["reason"])
+
+    def test_an_invalid_finding_hides_the_title_when_a_file_held_a_secret(self):
+        held = lint_finding("M3", ".mcp.json", "mcpServers.db.env.DB_PASSWORD")
+        body = audit.issue_block(ENVELOPE, [held, {"check": "C1"}])
+        self.issue(title="Drop %s" % SECRET, body=body)
+        self.a.p.write(".mcp.json", SecretTest.LITERAL.replace(SECRET, "${DB}"))
+        out = self.a.prepare("7")
+        self.assertEqual((out["guarded"], out["counts"]["invalid"]), ({}, 1))
+        self.assertNotIn(SECRET, json.dumps(out) + self.a.raw_run())
+
     def test_gh_failing_and_no_github_origin(self):
         self.a.prepare("7", status=2)
         self.assertIn("404", self.a.stderr)
@@ -257,6 +295,23 @@ class StatusTest(unittest.TestCase):
         a.p.write(".mcp.json", settings(mcpServers={"a": {"command": "x"}}))
         self.assertEqual(self.status(a, lint_finding("M1", ".mcp.json", "mcpServers.a")),
                          ["unchecked"])
+
+    def test_an_entry_that_moved_in_its_list_still_holds(self):
+        def allow(*rules):
+            return settings(permissions={"allow": list(rules)})
+
+        rel, bad, third = ".claude/settings.json", "Read(/Users/ann/a/x)", "Read(/Users/ann/b/x)"
+        a = Apply(self, {rel: allow("Bash(ls)", bad, third)})
+        first, second = [r["id"] for r in a.prepare_lint()["P6"]]
+        source = a.report(*[r["finding"] for r in a.state["records"] if r["check"] == "P6"])
+        a.p.write(rel, allow(bad))
+        self.assertEqual(a.prepare(source)["applicable"], [first])
+        self.assertEqual(a.statuses()[second], "stale")
+        self.assertIn("permissions.allow[0]", read(os.path.join(a.dir, "findings.md")))
+        a.accept(fix([first], [rel]))
+        self.assertEqual(verdicts(a.verify()), {first: "remains"})
+        a.p.write(rel, allow())
+        self.assertEqual(verdicts(a.verify()), {first: "gone"})
 
     def test_the_current_lint_finding_replaces_the_stored_one(self):
         a = Apply(self)
@@ -326,6 +381,7 @@ class SecretTest(unittest.TestCase):
         a = Apply(self, {".mcp.json": self.LITERAL, "CLAUDE.md": CLAUDE})
         records = a.prepare_lint()
         self.assertEqual(records["M3"][0]["status"], "manual")
+        self.assertIn("in mcpServers.db.env.DB_PASSWORD", records["M3"][0]["reason"])
         out = a.prepare(a.report(self.quoting(), stored(TABS), groups=[
             {"title": "Drop %s" % SECRET, "reason": SECRET,
              "findings": [self.quoting()["id"], stored(TABS)["id"]]}]))
@@ -462,6 +518,79 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(backup, ".claude/settings.local.json")), "{}\n")
         self.assertFalse(os.path.exists(os.path.join(backup, "README.md")))
 
+    def test_json_broken_through_the_file_a_link_points_to_is_named(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, "config/claude.json": "{}\n"})
+        os.makedirs(a.p.path(".claude"))
+        os.symlink("../config/claude.json", a.p.path(".claude/settings.json"))
+        a.prepare_findings(stored(TABS))
+        a.accept(fix([stored(TABS)["id"]], ["config/claude.json"]))
+        a.p.write("config/claude.json", "{")
+        self.assertEqual(a.verify()["broken"], ["config/claude.json"])
+
+    def test_a_file_replaced_by_a_link_to_a_planned_one_is_outside_the_plan(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, "AGENTS.md": "Agents.\n"})
+        a.prepare_findings(stored(TABS))
+        a.accept(fix([stored(TABS)["id"]], ["AGENTS.md"]))
+        os.remove(a.p.path("CLAUDE.md"))
+        os.symlink("AGENTS.md", a.p.path("CLAUDE.md"))
+        self.assertEqual(a.verify()["outside_plan"], ["CLAUDE.md"])
+
+    def test_a_link_that_no_longer_leads_to_the_planned_file_is_outside_the_plan(self):
+        def replace(a):
+            os.remove(a.p.path("CLAUDE.md"))
+            a.p.write("CLAUDE.md", "Other text.\n")
+
+        edit, delete = {"files": ["AGENTS.md"]}, {"files": [], "delete": ["AGENTS.md"]}
+        changes = {"removed": (edit, lambda a: os.remove(a.p.path("CLAUDE.md"))),
+                   "replaced": (edit, replace),
+                   "dangling": (delete, lambda a: os.remove(a.p.path("AGENTS.md")))}
+        for name, (paths, change) in changes.items():
+            with self.subTest(name):
+                a = Apply(self, {"AGENTS.md": CLAUDE})
+                os.symlink("AGENTS.md", a.p.path("CLAUDE.md"))
+                f = stored(finding("C1", "AGENTS.md", TABS["locations"][0]["quote"]))
+                a.prepare_findings(f)
+                a.accept(dict(fix([f["id"]]), **paths))
+                self.assertEqual(a.verify()["outside_plan"], [])
+                change(a)
+                self.assertEqual(a.verify()["outside_plan"], ["CLAUDE.md"])
+
+    def test_an_ignored_file_a_fix_creates_can_be_broken(self):
+        self.a.p.write(".gitignore", ".claude/settings.json\n")
+        self.a.accept(fix([self.tabs, self.spaces], ["CLAUDE.md", ".claude/settings.json"]))
+        self.a.p.write(".claude/settings.json", "{")
+        self.assertEqual(self.a.verify()["broken"], [".claude/settings.json"])
+
+    def test_what_can_run_grants(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE + "@scripts/guard.sh\n", "scripts/guard.sh": "true\n",
+                         ".claude/agents/a.md": "---\nname: a\ndescription: A.\n---\n",
+                         ".mcp.json": "{}\n", "pkg/.claude/rules/r.md": "A rule.\n",
+                         ".claude/common/y/SKILL.md": "---\nname: y\ndescription: Y.\n---\n"})
+        os.symlink("../../.claude/common", a.p.path("pkg/.claude/skills"))
+        git(a.p.root, "add", "-f", "pkg")
+        a.prepare_findings(stored(TABS))
+        files = a.accept(fix([stored(TABS)["id"]], [
+            ".claude/agents/a.md", ".claude/commands/c.md", ".mcp.json",
+            ".claude/common/y/SKILL.md", "scripts/guard.sh"]))
+        self.assertEqual([f["flags"] for f in files.values()],
+                         [["grants"]] * 4 + [["shared_document", "grants"]])
+
+    def test_the_file_a_harness_file_links_to_can_be_edited(self):
+        a = Apply(self, {"docs/agents.md": CLAUDE, "docs/other.md": "Other.\n"})
+        os.symlink("docs/agents.md", a.p.path("CLAUDE.md"))
+        git(a.p.root, "add", "CLAUDE.md")
+        git(a.p.root, "commit", "-qm", "link")
+        ids = [stored(TABS)["id"]]
+        a.prepare_findings(stored(TABS))
+        self.assertIn("name the real file (docs/agents.md)", a.plan(fix(ids))["problems"][0])
+        self.assertIn("not a harness file", a.plan(fix(ids, ["docs/other.md"]))["problems"][0])
+        self.assertIn("cannot be deleted",
+                      a.plan(fix(ids, [], delete=["docs/agents.md"]))["problems"][0])
+        files = a.accept(fix(ids, ["docs/agents.md"]))
+        self.assertEqual(files["docs/agents.md"]["flags"], ["shared_document"])
+        a.p.write("docs/agents.md", "Use spaces everywhere.\n")
+        self.assertEqual(a.verify()["outside_plan"], [])
+
     def test_a_name_that_differs_only_in_case_still_grants(self):
         files = self.a.accept(fix([self.tabs, self.spaces], [
             ".claude/Settings.json", ".claude/skills/x/skill.md"]))
@@ -497,6 +626,26 @@ class PlanTest(unittest.TestCase):
         files = self.a.accept(planned)
         self.assertFalse(files[".claude/skills/s/SKILL.md"]["exists"])
         self.assertEqual(read(os.path.join(self.a.dir, "backup", "CLAUDE.md")), CLAUDE + "mine\n")
+
+    def test_newer_text_is_kept_beside_the_first_backup(self):
+        planned = fix([self.tabs, self.spaces])
+        for text in ("one\n", "two\n", "two\n", "one\n"):
+            self.a.p.write("CLAUDE.md", text)
+            out = self.a.plan(planned)
+        self.assertEqual([(os.path.basename(d), read(os.path.join(d, "CLAUDE.md")))
+                          for d in out["backups"]], [("backup", "one\n"), ("backup-2", "two\n")])
+
+    def test_text_that_was_committed_at_the_first_plan_is_not_in_the_first_backup(self):
+        self.assertEqual(self.a.plan(fix([self.tabs, self.spaces]))["backups"], [])
+        self.a.p.write("CLAUDE.md", "edited\n")
+        out = self.a.plan(fix([self.tabs, self.spaces]))
+        self.assertEqual([os.path.basename(d) for d in out["backups"]], ["backup-2"])
+
+    def test_a_changed_file_whose_name_is_not_utf8_does_not_stop_plan(self):
+        blob = git(self.a.p.root, "hash-object", "-w", "CLAUDE.md")
+        git(self.a.p.root, "update-index", "--add", "--cacheinfo",
+            "100644,%s,%s" % (blob, os.fsdecode(b"caf\xe9.txt")))
+        self.a.accept(fix([self.tabs, self.spaces]))
 
     def test_a_deleted_file_is_flagged_and_backed_up(self):
         self.a.p.write(".claude/rules/mine.md", "Mine.\n")
@@ -568,13 +717,24 @@ class VerifyLintTest(unittest.TestCase):
         self.assertEqual({f["check"] for f in out["uncovered"]}, {"P1", "P2", "P6"})
         self.assertEqual(out["outside_plan"], [".claude/settings.json"])
 
+    def test_a_file_that_only_had_trailing_commas_can_still_be_broken(self):
+        rel = ".claude/settings.json"
+        a = Apply(self, {rel: '{"permissions": {"allow": ["Bash(sh:*)"],}}\n'})
+        found = a.prepare_lint()
+        a.accept(fix([found["P1"][0]["id"]], [rel]), dropped=[found["S1"][0]["id"]])
+        self.assertEqual(a.verify()["broken"], [])
+        a.p.write(rel, "{")
+        self.assertEqual(a.verify()["broken"], [rel])
+
     def test_a_check_that_no_longer_runs_is_unchecked(self):
         rel = ".claude/settings.json"
         a = Apply(self, {rel: settings(permissions={"allow": ["Bash(sh:*)"]})})
         found = a.prepare_lint()["P1"][0]["id"]
         a.accept(fix([found], [rel]))
+        self.assertEqual(a.verify()["broken"], [])
         a.p.write(rel, "{")
-        self.assertEqual(verdicts(a.verify()), {found: "unchecked"})
+        out = a.verify()
+        self.assertEqual((verdicts(out), out["broken"]), ({found: "unchecked"}, [rel]))
 
 
 class VerifyInspectTest(unittest.TestCase):
@@ -625,6 +785,18 @@ class VerifyInspectTest(unittest.TestCase):
         self.assertIsNotNone(self.a.verify(1, 2)["judge"])
         self.a.p.write("CLAUDE.md", "Use spaces.\n")
         self.assertNotEqual(self.a.verify(1)["judge"]["result"], first["result"])
+
+    def test_only_a_check_that_judges_by_history_gets_it(self):
+        stacked = stored(dict(TABS, check="C20"))
+        for f, expected in ((self.tabs, False), (stacked, True)):
+            with self.subTest(check=f["check"]):
+                self.a.p.write("CLAUDE.md", CLAUDE)
+                self.a.prepare_findings(f)
+                self.a.accept(fix([f["id"]]))
+                prompt = read(self.a.verify()["judge"]["prompt"])
+                self.assertEqual("## Git history" in prompt, expected)
+                head = git(self.a.p.root, "rev-parse", "HEAD")
+                self.assertEqual("- %s" % head[:12] in prompt, expected)
 
     def test_a_file_that_became_guarded_is_not_sent_to_the_inspector(self):
         rel, quote = ".claude/settings.json", '"Bash(git push:*)"'

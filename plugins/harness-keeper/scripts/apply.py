@@ -12,12 +12,15 @@ usage:
       "counts"}; guarded names the files nobody but the user may read or edit.
   apply.py plan RUN
       Check RUN/plan.json, the fixes the model planned, and copy the files git cannot restore
-      to RUN/backup/. Prints {"problems", "files": [{"path", "exists", "flags"}], "backup"}.
+      to RUN/backup/, or to RUN/backup-<n>/ the nth time a plan is accepted. Prints
+      {"problems", "files": [{"path", "exists", "flags"}], "backups"}.
   apply.py verify RUN N...
       After the edits for the approved fixes N (numbered from 1), judge their findings again.
       Prints {"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered",
-      "outside_plan", "judge"}. While judge is not null, an inspector still has to answer the
-      prompt it names; run the same command again once its reply is at the result path.
+      "outside_plan", "broken", "judge"}; broken names the files of the approved fixes that
+      do not parse now, except those that already did not at prepare. While judge is not null, an
+      inspector still has to answer the prompt it names; run the same command again once its
+      reply is at the result path.
 
 Exit codes: 0, or 2 when the command could not run, with the cause on stderr. Problems in
 plan.json and findings that remain are results, not failures.
@@ -47,12 +50,13 @@ from inspection import UsageError  # noqa: E402
 from lint import build_draft, fail, project_root  # noqa: E402
 from lint_checks import REGISTRY  # noqa: E402
 from lint_checks.harness import (AGENT, COMMAND, EXCLUDED_DIRS, POSITION_CHECKS,  # noqa: E402
-                                 SETTINGS, SKILL, Harness, Skip, git, inside, is_harness,
-                                 load_json, ls_files, without_positions)
+                                 READ_AS_TEXT, SETTINGS, SKILL, Harness, Skip, git, inside,
+                                 is_harness, is_utf8, load_json, ls_files, without_positions)
 from lint_checks.mcp import SECRET_FILES, m1_server_active, unchecked_for_secrets  # noqa: E402
 
 STATUSES = ("holds", "changed", "stale", "unchecked", "manual", "unjudged", "ablate", "invalid")
 APPLICABLE = ("holds", "changed")
+KEY_CHECKS = POSITION_CHECKS + ("M3",)
 HELD_SECRET = "held a literal secret when this was found; run audit again for its other problems"
 LINT_CHECKS = frozenset(name for name, _ in REGISTRY)
 # File systems may ignore case, so .claude/Settings.json can be opened as settings.json.
@@ -64,6 +68,7 @@ ISSUE_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/
 PLAN = "plan.json"
 BASELINE = "baseline.json"
 BACKUP = "backup"
+BACKUP_DIR = re.compile(r"^backup(?:-([0-9]+))?$")
 FINDINGS = "findings.md"
 NOT_GROUPED = "Not grouped"
 
@@ -268,7 +273,10 @@ def _classify(f, harness, files, guarded, fresh, coverage):
         return "unjudged", "a similarity candidate inspect has not judged", []
     guards = _guards(harness, guarded, rels)
     if guards:
-        return "manual", "; ".join("%s %s" % (g, guarded[g]) for g in guards), []
+        reason = "; ".join("%s %s" % (g, guarded[g]) for g in guards)
+        if check == "M3" and f["id"] in fresh:
+            reason += " in %s" % fresh[f["id"]]["locations"][0]["quote"]
+        return "manual", reason, []
     if check in ("M3", "P5"):
         reason = ("a literal secret" if check == "M3" else
                   "the file has to be untracked with git rm --cached and ignored")
@@ -293,22 +301,33 @@ def _classify(f, harness, files, guarded, fresh, coverage):
 
 
 def _brief(f, harness, guarded):
-    """What may be stored or printed of a lint finding on any file. On a guarded file the
-    evidence, suggestion and quote can repeat the secret; only POSITION_CHECKS quote a key."""
-    hidden = f["check"] not in POSITION_CHECKS and _guards(harness, guarded,
-                                                           report.finding_files(f))
+    """On a guarded file the evidence, suggestion and quote can repeat the secret, except the
+    quote of KEY_CHECKS, which is a key."""
+    hidden = f["check"] not in KEY_CHECKS and _guards(harness, guarded, report.finding_files(f))
     return {"id": f["id"], "check": f["check"], "title": f["title"],
             "locations": [{"file": loc["file"], "quote": None if hidden else loc["quote"]}
                           for loc in f["locations"]]}
 
 
-def classify(raw_findings, harness, fresh, coverage, guarded):
+def _moved(shown, known, fresh):
+    current = {f["id"] for f in fresh}
+    left = _by_place([f for f in fresh if f["id"] not in known])
+    out = {}
+    for place, items in _by_place([f for f in shown if f["source"] == "lint"
+                                   and f["id"] not in current]).items():
+        out.update((f["id"], dict(now, id=f["id"])) for f, now in zip(items, left[place]))
+    return out
+
+
+def classify(raw_findings, harness, fresh, coverage, guarded, complete):
     """One record per finding that is shown or cannot be used. finding is set only when it can be
     applied, and gone holds the locations whose quote is no longer there. inspect's own words
     can hold the secret of a file that is guarded, or that was when they were written (the
-    source has an M3 finding on it), so they are left out."""
+    source has an M3 finding on it), so they are left out, and the record is private. An invalid
+    finding is private when there is any such file, since nobody checked what it is about, or
+    when it may be an M3 finding itself. complete says that raw_findings has all lint found, as
+    a report does and an issue may not."""
     files = inspection.Files(harness.root, harness.in_git, harness.files)
-    fresh_by_id = {f["id"]: f for f in fresh}
     records, valid = [], {}
     for i, raw in enumerate(raw_findings):
         where = "findings[%d]" % i
@@ -318,37 +337,46 @@ def classify(raw_findings, harness, fresh, coverage, guarded):
             continue
         fid = raw.get("id") if isinstance(raw, dict) else None
         known = isinstance(fid, str) and audit.FINDING_ID.match(fid)
+        check = raw.get("check") if isinstance(raw, dict) else None
+        may_be_secret = check not in list(LINT_CHECKS - {"M3"}) + list(inspection.SEVERITY)
         records.append({"id": fid if known else where, "check": None, "source": None, "files": [],
                         "title": None, "status": "invalid", "reason": "; ".join(problems),
-                        "finding": None, "gone": []})
+                        "finding": None, "gone": [], "private": may_be_secret})
     held = {rel: HELD_SECRET for f in valid.values() if f["check"] == "M3"
             for rel in report.finding_files(f)}
-    for f in report.shown(list(valid.values())):
+    for r in records:
+        r["private"] = r["private"] or bool(held or guarded)
+    shown = report.shown(list(valid.values()))
+    fresh_by_id, moved = {f["id"]: f for f in fresh}, _moved(shown, valid, fresh)
+    if complete:
+        fresh_by_id.update(moved)
+    for f in shown:
         closed = guarded if f["source"] == "lint" else dict(held, **guarded)
         status, reason, gone = _classify(f, harness, files, closed, fresh_by_id, coverage)
+        if status == "stale" and f["id"] in moved:
+            reason = ("lint reports another entry of the same list, which may be this one moved; "
+                      "run audit again")
         if status == "holds" and f["source"] == "lint":
             f = fresh_by_id[f["id"]]
         rels = report.finding_files(f)
-        private = f["source"] != "lint" and _guards(harness, closed, rels)
+        private = f["source"] != "lint" and bool(_guards(harness, closed, rels))
         records.append({"id": f["id"], "check": f["check"], "source": f["source"], "files": rels,
                         "title": None if private else f["title"], "status": status,
                         "reason": reason, "finding": f if status in APPLICABLE else None,
-                        "gone": gone})
+                        "gone": gone, "private": private})
     return records
-
-
-def _private(records):
-    return {r["id"] for r in records if r["title"] is None}
 
 
 def _render(records, groups):
     by_id = {r["id"]: r for r in records if r["status"] in APPLICABLE}
     lines, left, sections = ["# Findings to fix", ""], dict(by_id), []
+    private = {r["id"] for r in records if r["private"]}
+    unidentified = any(r["private"] and r["status"] == "invalid" for r in records)
     for g in groups:
         items = [left.pop(fid) for fid in dict.fromkeys(g["findings"]) if fid in left]
         # Its title and reason were written from all its findings, a private one included.
-        private_words = _private(records) & set(g["findings"])
-        sections.append((NOT_GROUPED, "", items) if private_words else
+        hidden = unidentified or private & set(g["findings"])
+        sections.append((NOT_GROUPED, "", items) if hidden else
                         (g["title"], g["reason"], items))
     sections.append((NOT_GROUPED, "", list(left.values())))
     for title, reason, items in sections:
@@ -379,6 +407,11 @@ def _render(records, groups):
     return "\n".join(lines)
 
 
+def _unparsed(harness):
+    return sorted(set(harness.undecodable)
+                  | {rel for rel, parsed in harness.json.items() if parsed.state == "error"})
+
+
 def prepare(parent, source, cwd=None):
     try:
         root, in_git = project_root(cwd)
@@ -388,15 +421,16 @@ def prepare(parent, source, cwd=None):
     harness = _harness(root, in_git)
     fresh, coverage = _lint(harness)
     guarded = guarded_files(harness, fresh, coverage)
-    records = classify(raw, harness, fresh, coverage, guarded)
-    if described["kind"] == "issue" and _private(records):
+    records = classify(raw, harness, fresh, coverage, guarded,
+                       complete=described["kind"] != "issue")
+    if described["kind"] == "issue" and any(r["private"] for r in records):
         described["title"] = None
     os.makedirs(parent, exist_ok=True)
     run = tempfile.mkdtemp(prefix="apply-", dir=parent)
     _write_json(os.path.join(run, inspection.STATE), {
         "root": root, "in_git": in_git, "source": described, "records": records,
         "lint": [_brief(f, harness, guarded) for f in fresh], "coverage": coverage,
-        "guarded": guarded})
+        "guarded": guarded, "unparsed": _unparsed(harness)})
     path = os.path.join(run, FINDINGS)
     _write(path, _render(records, groups))
     return {"run": run, "source": described, "findings": path,
@@ -464,6 +498,10 @@ def _assignment_problems(fixes, dropped, applicable):
                        for fid in applicable if fid not in places]
 
 
+def _real(harness, rel):
+    return os.path.relpath(os.path.realpath(harness.abs(rel)), harness.root).replace(os.sep, "/")
+
+
 def _symlink(root, rel):
     path = root
     for part in rel.split("/"):
@@ -471,6 +509,12 @@ def _symlink(root, rel):
         if os.path.islink(path):
             return True
     return False
+
+
+def _linked_from(harness, rel):
+    real = os.path.realpath(harness.abs(rel))
+    return any(name != rel and os.path.realpath(harness.abs(name)) == real
+               for name in harness.files)
 
 
 def _may_create(rel):
@@ -484,8 +528,7 @@ def _path_problem(rel, harness, guarded, baseline, deleting):
     if problems or os.path.normpath(rel).replace(os.sep, "/") != rel:
         return "is not a plain path relative to the project root"
     if _symlink(harness.root, rel):
-        real = os.path.relpath(os.path.realpath(harness.abs(rel)), harness.root)
-        return "goes through a symlink; name the real file (%s)" % real.replace(os.sep, "/")
+        return "goes through a symlink; name the real file (%s)" % _real(harness, rel)
     for guard in _guards(harness, guarded, [rel]):
         return "must be changed by the user: %s %s" % (guard, guarded[guard])
     if rel in harness.files:
@@ -495,6 +538,8 @@ def _path_problem(rel, harness, guarded, baseline, deleting):
         if not exists and rel in baseline.get("hashes", {}):
             return None
         return "is not a harness file, so it cannot be deleted"
+    if exists and _linked_from(harness, rel):
+        return None
     if exists and rel not in baseline.get("created", []):
         return "is not a harness file"
     return None if _may_create(rel) else "is outside the harness; new files go under .claude/"
@@ -512,7 +557,7 @@ def _is_committed(root, rel):
 def _grants(rel):
     if any(p.search(rel) for p in GRANTING):
         return True
-    return ".claude" in rel.split("/")[:-1] and not rel.endswith((".md", ".json"))
+    return ".claude" in rel.split("/")[:-1] and not rel.endswith(READ_AS_TEXT)
 
 
 def _linked_directories(harness):
@@ -522,14 +567,18 @@ def _linked_directories(harness):
         names[:] = [n for n in names if n not in EXCLUDED_DIRS]
         out += [harness.rel(os.path.join(base, n)) for n in names
                 if os.path.islink(os.path.join(base, n))]
+    if harness.in_git:
+        out += [rel for rel in ls_files(harness.root, "--cached", "--others", "--exclude-standard")
+                if ".claude" in rel.split("/")[1:] and os.path.islink(harness.abs(rel))
+                and os.path.isdir(harness.abs(rel))]
     return out
 
 
-def _names(harness, rel):
+def _names(harness, rel, links):
     """rel and the names symlinks in the harness give it, through its directory too: a plan has
     to name the real file, which can look harmless."""
     path, out = os.path.realpath(harness.abs(rel)), {rel}
-    for name in set(harness.files) | set(SECRET_FILES) | set(_linked_directories(harness)):
+    for name in set(harness.files) | set(SECRET_FILES) | set(links):
         target = os.path.realpath(harness.abs(name))
         if _same_file(harness, name, rel):
             out.add(name)
@@ -538,7 +587,7 @@ def _names(harness, rel):
     return out
 
 
-def _flags(harness, rel, tracked):
+def _flags(harness, rel, tracked, links):
     flags = []
     if os.path.lexists(harness.abs(rel)):
         if not harness.in_git:
@@ -547,35 +596,53 @@ def _flags(harness, rel, tracked):
             flags.append("untracked")
         elif not _is_committed(harness.root, rel):
             flags.append("uncommitted")
-        if rel in harness.files and not is_harness(rel, harness.in_git):
+        if not is_harness(rel, harness.in_git):
             flags.append("shared_document")
-    if any(_grants(name) for name in _names(harness, rel)):
+    # CLAUDE.md can import a script that a hook runs.
+    if ("shared_document" in flags and not rel.endswith(READ_AS_TEXT)
+            or any(_grants(name) for name in _names(harness, rel, links))):
         flags.append("grants")
     return flags
 
 
-def _back_up(run, harness, rel):
-    target = os.path.join(run, BACKUP, *rel.split("/"))
-    if os.path.lexists(target):
+def _backups(run):
+    names = filter(None, map(BACKUP_DIR.match, os.listdir(run)))
+    found = [(int(m.group(1) or 1), m.group(0)) for m in names]
+    return [os.path.join(run, name) for _, name in sorted(found)]
+
+
+def _back_up(run, harness, rel, number):
+    """Never replaces a copy: when plan runs again, the file can hold newer text of the user's or
+    an edit apply made, and nothing here can tell which."""
+    source, parts = harness.abs(rel), rel.split("/")
+    copies = [os.path.join(d, *parts) for d in _backups(run)]
+    if inspection.sha256(source) in [inspection.sha256(c) for c in copies if os.path.exists(c)]:
         return
+    while True:
+        target = os.path.join(run, BACKUP if number == 1 else "%s-%d" % (BACKUP, number), *parts)
+        if not os.path.lexists(target):
+            break
+        number += 1
     os.makedirs(os.path.dirname(target), exist_ok=True)
-    os.replace(shutil.copy2(harness.abs(rel), os.path.join(run, ".backup.tmp")), target)
+    os.replace(shutil.copy2(source, os.path.join(run, ".backup.tmp")), target)
 
 
 def _watched(harness):
-    """The files in which a change since plan can show: the harness itself, and in git whatever
-    differs from the index. SECRET_FILES are named because git does not list them when they are
-    ignored. A file that is only imported is left out: it may be a new import, not a new file."""
+    """git does not list ignored SECRET_FILES. A file that is only imported may be a new import,
+    not a new file, and the baseline cannot hold a name that is not UTF-8."""
     out = {rel for rel in harness.files if is_harness(rel, harness.in_git)}
     out.update(rel for rel in SECRET_FILES if harness.exists(rel))
     if harness.in_git:
-        out.update(ls_files(harness.root, "--modified", "--others", "--exclude-standard"))
+        out.update(rel for rel in ls_files(harness.root, "--modified", "--others",
+                                           "--exclude-standard")
+                   if is_utf8(rel))
     return out
 
 
-def _digests(harness):
-    return {rel: inspection.sha256(harness.abs(rel))
-            for rel in _watched(harness) | set(harness.files)}
+def _first_state(harness):
+    names = _watched(harness) | set(harness.files)
+    return {"hashes": {rel: inspection.sha256(harness.abs(rel)) for rel in names},
+            "links": {rel: _real(harness, rel) for rel in names if _symlink(harness.root, rel)}}
 
 
 def plan(run):
@@ -599,19 +666,19 @@ def plan(run):
         problems += ["fix %d: %s is in both files and delete" % (fix["number"], rel)
                      for rel in fix["files"] if rel in fix["delete"]]
     tracked = ls_files(harness.root, "--cached") if harness.in_git else set()
+    links = _linked_directories(harness)
     files = [{"path": rel, "exists": os.path.lexists(harness.abs(rel)),
-              "flags": _flags(harness, rel, tracked)} for rel in paths]
-    backup = os.path.join(run, BACKUP)
+              "flags": _flags(harness, rel, tracked, links)} for rel in paths]
     if not problems:
+        accepted = baseline.get("accepted", 0) + 1
         for item in files:
             if item["exists"] and set(item["flags"]) & {"untracked", "uncommitted", "no_git"}:
-                _back_up(run, harness, item["path"])
+                _back_up(run, harness, item["path"], accepted)
         created = {item["path"] for item in files if not item["exists"]}
-        _write_json(os.path.join(run, BASELINE), {
-            "hashes": baseline["hashes"] if baseline else _digests(harness),
-            "created": sorted(created | set(baseline.get("created", []))), "fixes": fixes})
-    return {"problems": problems, "files": files,
-            "backup": backup if os.path.isdir(backup) else None}
+        _write_json(os.path.join(run, BASELINE), dict(
+            baseline or _first_state(harness), fixes=fixes, accepted=accepted,
+            created=sorted(created | set(baseline.get("created", [])))))
+    return {"problems": problems, "files": files, "backups": _backups(run)}
 
 
 def _place(f):
@@ -674,14 +741,14 @@ def _appeared(before, after, coverage, harness, guarded):
     return split[True], split[False]
 
 
-def _recheck_prompt(root, records, files):
+def _recheck_prompt(harness, records, files):
     sections = inspection.check_sections()
-    lines = ["# harness-keeper recheck", "",
-             "Project root: `%s`. Paths below are relative to it; read them with the Read tool "
-             "at the root joined with the path." % root, "",
-             sections["Recheck"], "", "## Checks", ""]
-    for check in sorted({r["check"] for r in records}):
-        lines += ["### %s" % check, "", sections[check], ""]
+    lines = ["# harness-keeper recheck", ""] + inspection.instructions(
+        harness.root, sections, "Recheck", sorted({r["check"] for r in records}))
+    past = sorted({rel for r in records if r["check"] in inspection.HISTORY_CHECKS
+                   for rel in r["files"]})
+    if past and harness.in_git:
+        lines += inspection.history_section(past, inspection.histories(harness.root, past))
     lines += ["## Files", ""] + ["- `%s`" % rel for rel in files] + ["", "## Findings", ""]
     for r in records:
         f = r["finding"]
@@ -732,7 +799,7 @@ def _judge_inspect(run, numbers, planned, records, harness, guarded):
         out.update(_verdicts(result, open_records))
         return out, None
     files = [rel for rel in harness.files if not _guards(harness, guarded, [rel])]
-    _write(stem + ".prompt.md", _recheck_prompt(harness.root, open_records, files))
+    _write(stem + ".prompt.md", _recheck_prompt(harness, open_records, files))
     out.update((r["id"], ("pending", "an inspector has to judge it")) for r in open_records)
     return out, {"prompt": stem + ".prompt.md", "result": result}
 
@@ -755,18 +822,28 @@ def verify(run, numbers):
     guarded = guarded_files(harness, after, coverage)
     verdicts = _judge_lint([r for _, r in approved if r["source"] == "lint"], state["lint"], after,
                            coverage, harness)
-    planned = {rel for fix in fixes for rel in fix["files"] + fix["delete"]}
+    edited = {rel for fix in fixes for rel in fix["files"]}
+    planned = edited | {rel for fix in fixes for rel in fix["delete"]}
     inspected, judge = _judge_inspect(run, numbers, planned,
                                       [r for _, r in approved if r["source"] == "inspect"],
                                       harness, guarded)
     verdicts.update(inspected)
     new, uncovered = _appeared(state["lint"], after, state["coverage"], harness, guarded)
     before = baseline["hashes"]
-    outside = sorted(rel for rel in (set(before) | _watched(harness)) - planned
-                     if rel not in before or inspection.sha256(harness.abs(rel)) != before[rel])
+    linked = {rel for rel, real in baseline["links"].items()
+              if real in edited and _real(harness, rel) == real}
+    outside = sorted(rel for rel in (set(before) | _watched(harness)) - planned - linked
+                     if rel not in before
+                     or inspection.sha256(harness.abs(rel)) != before[rel])
+    # The harness leaves out a new file that git ignores.
+    for rel in edited:
+        if harness.exists(rel):
+            harness.add(rel)
+    unparsed = {_real(harness, rel) for rel in _unparsed(harness) if rel not in state["unparsed"]}
     return {"findings": [{"id": r["id"], "fix": n, "status": verdicts[r["id"]][0],
                           "reason": verdicts[r["id"]][1]} for n, r in approved],
-            "new": new, "uncovered": uncovered, "outside_plan": outside, "judge": judge}
+            "new": new, "uncovered": uncovered, "outside_plan": outside,
+            "broken": sorted(unparsed & planned), "judge": judge}
 
 
 def main(argv, cwd=None):

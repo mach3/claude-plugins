@@ -98,8 +98,8 @@ Each finding gets one status before anything is planned:
 | Status | When | Fixed |
 |---|---|---|
 | `holds` | lint reports it again, or every quote `inspect` gave is still in its file | yes |
-| `changed` | Some of `inspect`'s quotes are gone | yes, if the problem is still there |
-| `stale` | lint no longer reports it, or no quote or file is left | no |
+| `changed` | Some of `inspect`'s quotes are gone, but every file it quoted is there | yes, if the problem is still there |
+| `stale` | lint no longer reports it, none of `inspect`'s quotes is left, or a file it quoted is gone. An S2 or P6 finding from an issue is stale too when its entry moved in its list: run `audit` again | no |
 | `unchecked` | lint's check could not run this time | no |
 | `manual` | See below | no, the steps are shown |
 | `unjudged` | A C13 candidate `inspect` has not judged | no |
@@ -108,12 +108,12 @@ Each finding gets one status before anything is planned:
 
 These stay `manual`:
 
-- Literal secrets (M3), and every other finding in a file that holds one. `apply` neither reads nor edits such a file. The same goes for `.mcp.json` and the settings files when they do not parse, since they cannot be checked for secrets. Once the secret is replaced, run `audit` again: `apply` does not use what `inspect` wrote about a file while it held one. A secret M3 does not look for, such as one in a server's `args`, is not covered.
+- Literal secrets (M3), and every other finding in a file that holds one. `apply` neither reads nor edits such a file. The same goes for `.mcp.json` and the settings files when they do not parse, since they cannot be checked for secrets. Once the secret is replaced, run `audit` again: `apply` does not use what `inspect` wrote about a file while it held one, as far as an M3 finding in the same report or issue shows that it did. An issue where that finding is missing or was altered can still bring in text that repeats the old secret. A secret M3 does not look for, such as one in a server's `args`, is not covered.
 - A tracked `settings.local.json` (P5), which has to be untracked with git.
 
-A fix can edit only harness files and create files only under `.claude/`. For files that can change what Claude Code may run (settings, `.mcp.json`, hook and skill scripts, and the frontmatter and load-time commands of skills, commands and agents), the question shows the exact lines. Files git cannot restore (untracked, with uncommitted changes, or outside git) are copied before the question to a backup directory in the session's scratchpad, which is temporary.
+A fix can edit only harness files, including a file in the project that one of them is a symlink to, and create files only under `.claude/`. For files that can change what Claude Code may run (settings, `.mcp.json`, hook and skill scripts, scripts `CLAUDE.md` imports, and the frontmatter and load-time commands of skills, commands and agents), the question shows the exact lines. Files git cannot restore (untracked, with uncommitted changes, or outside git) are copied before the question to a backup directory in the session's scratchpad, which is temporary. When a file changes before a revised plan is accepted, the new text goes to a second directory and the first copy stays.
 
-Afterwards lint runs again for lint's findings, and one read-only `inspector` judges `inspect`'s findings without being told what changed. Each approved finding ends as `gone`, `remains` or `unchecked`; what remains is corrected once. Problems lint shows only since the edits, and files changed outside the plan, are reported but not touched. For a lint finding, `gone` means that lint no longer reports it.
+Afterwards lint runs again for lint's findings, and one read-only `inspector` judges `inspect`'s findings without being told what changed. Each approved finding ends as `gone`, `remains` or `unchecked`; what remains is corrected once, and so is JSON the edits left unparsable. Problems lint shows only since the edits, and files changed outside the plan, are reported but not touched. For a lint finding, `gone` means that lint no longer reports it.
 
 `scripts/apply.py` runs in three steps: `prepare DIR SOURCE` classifies the findings into a run directory, `plan RUN` checks the planned fixes and makes the backups, and `verify RUN N...` judges the approved fixes. Each exits 0, or 2 when it could not run. It never edits the harness, and besides git it starts only gh, for one read-only call.
 
