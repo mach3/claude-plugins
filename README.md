@@ -13,7 +13,7 @@ claude plugin install <plugin>@mach3
 |---|---|
 | [agent-guard](plugins/agent-guard) | A PreToolUse hook that denies or asks about dangerous Bash commands an AI agent runs |
 | [flow](plugins/flow) | Skills for the everyday development flow: issue, plan, build, polish, pr, revise and gate (carry an issue through to a mergeable pull request), next (show where the work stands and what to run next), commit (split by concern), principles, redteam and review (review against engineering principles, adversarially, or as a reader of a pull request), and test-essentials, test-optimize and comment-optimize (tune tests and comments) |
-| [harness-keeper](plugins/harness-keeper) | Skills that keep a project's Claude Code harness (CLAUDE.md, skills, settings, hooks, MCP) lean and correct: lint, inspect and audit, with a shared report |
+| [harness-keeper](plugins/harness-keeper) | Skills that keep a project's Claude Code harness (CLAUDE.md, skills, settings, hooks, MCP) lean and correct: lint, inspect and audit, with a shared report, and apply, which fixes the approved findings |
 | [worktree](plugins/worktree) | Skills for working in git worktrees |
 
 ## Layout
