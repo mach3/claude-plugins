@@ -197,7 +197,8 @@ Report concisely:
 - the principles that changed an implementation choice, and any principle that conflicted with the
   plan and was set aside;
 - the `/flow:polish` report: static quality scan, simplifications, comment optimization, test
-  optimization, principles review, review fixes, and every item not applied with its reason;
+  optimization, principles review, review fixes, the fixes no review has seen, the untested
+  behaviors, and every item not applied with its reason and whether it still needs a decision;
 - any plan item left incomplete or blocked;
 - the step skipped in step 1, when the user said to proceed without a plan;
 - confirmation that the changes remain uncommitted;
@@ -205,4 +206,5 @@ Report concisely:
   `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>`, with the default branch from step 1. When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`;
   on a task branch with uncommitted changes this is `uncommitted` → `/flow:commit`.
 
-Do not claim completion when required work or a verified in-scope defect remains unresolved.
+Do not claim completion when required work or a verified in-scope defect remains unresolved. A `nit`
+that `/flow:polish` left unfixed under its conditions does not count as one.
