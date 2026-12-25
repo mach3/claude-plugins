@@ -32,6 +32,8 @@ class AllowScriptsTest(unittest.TestCase):
             "python3 %s --base HEAD" % SCOPE,
             "python3 %s save /tmp/snap a.txt" % SNAPSHOT,
             "python3 %s read '/tmp/a dir/body.md'" % SCOPE,
+            "python3 %s 'app/(auth)/[id]/page.tsx' 'a;b&c|d<e>f$g`h{i}*?!#~\\\\'" % SCOPE,
+            "python3 %s \"it's.md\" '[id].md'" % SCOPE,
         ]:
             with self.subTest(command=command):
                 self.assertEqual(decide(command), "allow")
@@ -46,7 +48,14 @@ class AllowScriptsTest(unittest.TestCase):
                                   "python3 %s" % script("hooks", "allow_scripts.py"),
                                   "python3 %s" % script("scripts", "missing.py"),
                                   "python3 %s/../x/scripts/scope.py" % PLUGIN_ROOT],
-            "unbalanced quote": ["python3 %s 'x" % SCOPE],
+            "unbalanced quote": ["python3 %s 'x" % SCOPE, "python3 %s 'x' '; rm x" % SCOPE],
+            "python option that resolves to a flow script": [
+                "python3 '-cprint(1)#/%s%s'" % ("../" * 40, SCOPE.lstrip("/")),
+                "python3 -X/%s%s" % ("../" * 40, SCOPE.lstrip("/"))],
+            "syntax the shell still reads": [
+                "python3 %s %s" % (SCOPE, arg) for arg in [
+                    "'a' $(x)", "'a'$(x)'b'", "\"'$(x)'\"", "\"'`x`'\"", "\"a'\" $(x) \"'b\"",
+                    "\\'$(x)\\'", "\"\\\"'$(x)'\"", "$'a'", "'a'; rm x", "'a\nb'", "'a\rb'"]],
         }
         for kind, commands in cases.items():
             for command in commands:
