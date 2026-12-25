@@ -66,6 +66,14 @@ def ls_files(root, *args):
     return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
 
 
+def is_utf8(name):
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def inside(path, root):
     return path == root or path.startswith(root + os.sep)
 
@@ -295,9 +303,7 @@ class Harness:
         return out
 
     def _accept(self, rel):
-        try:
-            rel.encode("utf-8")
-        except UnicodeEncodeError:
+        if not is_utf8(rel):
             self.skipped.append({"path": rel.encode("utf-8", "backslashreplace").decode("utf-8"),
                                  "reason": "the name cannot be written as UTF-8"})
             return False
@@ -309,7 +315,7 @@ class Harness:
             return False
         return os.path.isfile(self.abs(rel))
 
-    def _add(self, rel):
+    def add(self, rel):
         if rel in self._seen:
             return
         self._seen.add(rel)
@@ -337,7 +343,7 @@ class Harness:
     def _discover(self):
         for rel in sorted(set(self._candidates())):
             if is_harness(rel, self.in_git) and self._accept(rel):
-                self._add(rel)
+                self.add(rel)
         queue = [rel for rel in self.files if rel.split("/")[-1] in MEMORY_NAMES]
         self.import_files.update(queue)
         for _ in range(IMPORT_HOPS):
@@ -346,7 +352,7 @@ class Harness:
                 for _, _, target, _ in self.import_targets(rel):
                     if target and target not in self.import_files and self.exists(target) \
                             and self._accept(target):
-                        self._add(target)
+                        self.add(target)
                         self.import_files.add(target)
                         found.append(target)
             queue = found

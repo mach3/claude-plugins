@@ -119,7 +119,7 @@ def check_sections():
     return {k: "\n".join(v).strip() for k, v in sections.items()}
 
 
-def _histories(root, rels):
+def histories(root, rels):
     out = {rel: [] for rel in rels}
     if not rels:
         return out
@@ -135,14 +135,29 @@ def _histories(root, rels):
     return out
 
 
-def _prompt(state, unit, sections):
-    root = state["root"]
-    lines = ["# harness-keeper inspect: %s" % unit["unit"], "",
-             "Project root: `%s`. Paths below are relative to it; read them with the Read tool "
+def instructions(root, sections, rules, checks):
+    lines = ["Project root: `%s`. Paths below are relative to it; read them with the Read tool "
              "at the root joined with the path." % root, "",
-             sections["Rules"], "", "## Checks", ""]
-    for check in unit["checks"]:
+             sections[rules], "", "## Checks", ""]
+    for check in checks:
         lines += ["### %s" % check, "", sections[check], ""]
+    return lines
+
+
+def history_section(rels, history):
+    lines = ["## Git history", "", "The last %d commits touching each file, newest first."
+             % HISTORY_COMMITS, ""]
+    for rel in rels:
+        lines.append("### `%s`" % rel)
+        lines += ["- %s %s %s" % (c["commit"][:12], c["date"], c["subject"])
+                  for c in history.get(rel, [])] or ["- (no commits)"]
+        lines.append("")
+    return lines
+
+
+def _prompt(state, unit, sections):
+    lines = ["# harness-keeper inspect: %s" % unit["unit"], ""] + instructions(
+        state["root"], sections, "Rules", unit["checks"])
     if unit["kind"] == "cross":
         lines += ["### C13 candidates", "", sections["C13"], ""]
     lines += ["## Files", ""]
@@ -161,13 +176,7 @@ def _prompt(state, unit, sections):
         lines.append("None.")
     lines.append("")
     if unit["kind"] == "file" and state["in_git"]:
-        lines += ["## Git history", "", "The last %d commits touching each file, newest first."
-                  % HISTORY_COMMITS, ""]
-        for rel in unit["files"]:
-            lines.append("### `%s`" % rel)
-            lines += ["- %s %s %s" % (c["commit"][:12], c["date"], c["subject"])
-                      for c in state["history"].get(rel, [])] or ["- (no commits)"]
-            lines.append("")
+        lines += history_section(unit["files"], state["history"])
     if unit["kind"] == "cross":
         lines += ["## C13 candidates", ""]
         for c in state["candidates"]:
@@ -220,7 +229,7 @@ def prepare(parent, cwd=None):
         "root": root, "in_git": in_git, "lint": draft, "candidates": candidates,
         "hashes": {rel: sha256(harness.abs(rel)) for rel in harness.files},
         "sizes": sizes, "units": units,
-        "history": _histories(root, md) if in_git else {},
+        "history": histories(root, md) if in_git else {},
     }
     out = []
     for unit in units:
