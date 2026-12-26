@@ -76,10 +76,11 @@ Add these where they apply:
 At `pr_open`, follow the `## Review record` section of `${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md`,
 with the number in `facts.pr`. Take the first that applies:
 
-1. The pull request's author is not the login `gh api user -q .login` prints → no record is kept on it,
-   so do not look for one. When this conversation holds a `/flow:review` report on it, say that the
-   review is done and name no next step, as `/flow:review` does; otherwise name `/flow:review <number>`.
-   When the call fails, say so and go on with 2.
+1. The pull request's author, from `gh pr view <number> --repo <owner/repo> --json author -q .author.login`,
+   is not the login `gh api user -q .login` prints → no record is kept on it, so do not look for one.
+   When this conversation holds a `/flow:review` report on it, say that the review is done and name no
+   next step, as `/flow:review` does; otherwise name `/flow:review <number>`. When either call fails,
+   say so and go on with 2.
 2. This conversation holds a `/flow:review` report on it with a finding to handle that is not handled
    yet, as that section defines both → `/flow:revise`, whether or not there is a record.
 3. Otherwise → look for a record, and take the step **Next step from the record** gives there:

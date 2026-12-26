@@ -347,7 +347,7 @@ Write the report in the conversation's language:
 - confirmation that nothing has been posted to GitHub and nothing changed locally besides
   `FETCH_HEAD`, naming the remote fetched from when step 2 fetched.
 
-End with the next step when the first **Posting** condition of [Review record](#review-record) holds.
+End with the next step when the **own** condition of [Review record](#review-record) holds.
 Otherwise name no next step and post nothing; when its `gh api user` call fails, do the same and say
 so. Take the first that applies; only the third drafts the record here:
 
@@ -356,7 +356,7 @@ so. Take the first that applies; only the third drafts the record here:
    this same conversation, because the findings are recorded nowhere else. When the pull request's
    head branch is not checked out, say to switch to it first.
 2. **A unit not run** after its relaunch → `/flow:review <number>` again.
-3. **Otherwise** → `/flow:gate <number>`. When the last **Posting** condition holds, show the full
+3. **Otherwise** → `/flow:gate <number>`. When the **new** condition there holds, show the full
    text of the record with it and ask for approval to post it. Once posted, report its URL. When the
    user declines, or the lookup for that condition fails, the next step stays the same.
 
@@ -380,10 +380,11 @@ The record says on the pull request that a review ran and what it changed. It is
 
 - **First line**: the marker, with the full SHA of the reviewed head.
 - **Result**: one of three: there was no finding; no change was made; or what changed is listed
-  below, with changes to the code in the commits after the reviewed one.
+  below, with changes to the code in the commits after the reviewed one unless a bullet names another.
 - **Bullets**: one per finding that led to a change to the code, the tests, the pull request body or
   the issue body. Leave out every other finding, such as one that was declined or a question that was
-  only answered. With no such finding, there are no bullets.
+  only answered. With no such finding, there are no bullets. When the reviewed commit or one
+  before it already holds the fix, which an earlier report can lead to, the bullet names that commit.
 - **Units not run**: when a unit did not run after its relaunch, name it in a sentence after the
   result. A unit the step table skipped counts as run.
 - **Wording**: in the language of the pull request, for readers outside this conversation: no
@@ -396,21 +397,23 @@ last one is the newest:
 gh pr view <number> --repo <owner/repo> --json author,comments -q '.author.login as $a | .comments[] | select(.author.login == $a) | .body | select(startswith("<!-- flow:review "))'
 ```
 
-Only comments by the pull request's author count. No output from a successful call means that no
-review is recorded, not that none ran. A failed call says nothing about it.
+Only comments by the pull request's author count. A successful call that prints no record, whatever
+else `gh` prints, means that no review is recorded, not that none ran. A failed call says nothing
+about it.
 
 **Next step from the record.** With a record, it is `/flow:gate`. With none, or when the call failed,
 it is `/flow:review <number>`, and then `/flow:gate`; say which of the two it was.
 
 **Posting.** Post only when all of these hold:
 
-- the pull request is open, and its author is the login `gh api user -q .login` prints;
-- the user has approved the full text;
-- the text lists a change, or no record for the same reviewed commit exists yet, or the newest one for
-  it names a unit that did not run and this review ran.
+- **own**: the pull request is open, and its author is the login `gh api user -q .login` prints;
+- **approved**: the user has approved the full text;
+- **new**: no record for the same reviewed commit exists yet, or the text lists a change that none of
+  them lists, or the newest of them names a unit that did not run and this review ran.
 
-Look records up for the last condition only when the text lists no change. When that lookup fails,
-draft no record, and say why.
+Look the records up for **new** before drafting. When that lookup fails, **new** holds only for a text
+that lists a change; say with it that an earlier record of it could not be ruled out. For any other
+text, draft no record, and say why.
 
 Write the text to a file in the session's scratchpad and post it with
 `gh pr comment <number> --repo <owner/repo> --body-file <path>`. When it is unclear whether it was
