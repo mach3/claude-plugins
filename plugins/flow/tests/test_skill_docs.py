@@ -81,6 +81,17 @@ class SkillDocsTest(unittest.TestCase):
                     self.assertIn("`%s` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`" % heading,
                                   text)
 
+    def test_criteria_that_review_applies_exist_in_test_essentials(self):
+        essentials = read(os.path.join(SKILLS, "test-essentials", "SKILL.md"))
+        criteria = essentials.split("\n## 2. Criteria\n", 1)[1].split("\n## ", 1)[0]
+        review = " ".join(read(os.path.join(SKILLS, "review", "SKILL.md")).split())
+        self.assertIn("`## 2. Criteria` of `${CLAUDE_PLUGIN_ROOT}/skills/test-essentials/SKILL.md`",
+                      review)
+        for term in ("**Cases**", "**Guarded**"):
+            with self.subTest(term=term):
+                self.assertIn("\n%s — " % term, criteria)
+                self.assertIn(term, review)
+
     def test_pr_template_has_both_sections_that_gate_reads(self):
         pr = read(os.path.join(SKILLS, "pr", "SKILL.md"))
         template = pr.split("```markdown\n", 1)[1].split("\n```", 1)[0].split("\n")

@@ -129,7 +129,7 @@ Nothing is checked out and nothing from the pull request runs: `/simplify`, fall
 
 ### `/flow:test-essentials`
 
-A quick, single-pass test check for a change. It adds tests only for critical behaviors from a closed list (at most five), removes task-added tests that cannot fail, duplicate others, or pin implementation details, and flags task-added tests that guard nothing the intent asked for. One read-only subagent analyzes by reading; nothing is measured.
+A quick, single-pass test check for a change. It checks the completion criteria and the plan's test items case by case: a case counts as guarded only when the analysis can cite the input, the assertion and the change to the code the test would catch, and an unguarded one gets a test without a cap. Other critical behaviors get at most five tests. It corrects task-added tests that miss the case they were meant for, removes those that cannot fail, duplicate others, or pin implementation details, and flags those that guard nothing the intent asked for. Read-only subagents analyze by reading; nothing is measured.
 
 ### `/flow:test-optimize`
 

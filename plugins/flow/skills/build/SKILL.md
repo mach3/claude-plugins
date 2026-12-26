@@ -174,8 +174,9 @@ Polish is mandatory and occurs only after the initial implementation passes its 
 checks.
 
 Invoke `/flow:polish` and follow it completely. Pass the captured starting `HEAD` as the base, the
-implementation plan as the intent, and any pre-existing user changes carried onto the task branch as
-excluded changes. This skill's invocation already covers the fixes `/flow:polish` applies.
+implementation plan with the issue's completion criteria as the intent, since the criteria stand
+outside the plan block, and any pre-existing user changes carried onto the task branch as excluded
+changes. This skill's invocation already covers the fixes `/flow:polish` applies.
 
 If `/flow:polish` reports a correctness issue whose fix needs a plan-level decision, handle it in the
 implementation phase or ask the user; do not let it pass as a reported leftover.
