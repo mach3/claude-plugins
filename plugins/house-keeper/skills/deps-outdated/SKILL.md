@@ -33,9 +33,9 @@ Classify each update as patch, minor (tooling), minor (runtime) or major, as "Ch
 
 For a package with a major, show three columns, Current / **newest in range** (from Step 1) / Latest, and ask for one of three choices: raise it, stay in range, or skip it. A package that stays in range joins the minor or patch class it then belongs to, and is updated and checked at that size. When the range is pinned (`1.2.3`) or `~` leaves nothing newer in range, say so in the table and leave "stay in range" out of the choices.
 
-To help with the choice, add only light signals at this stage: whether it jumps one major or several, runtime or tooling, and whether a peer dependency conflicts. Study the changelog in depth only for the ones the user raises, in Step 3.
+To help with the choice, add only light signals at this stage: whether it jumps one major or several, runtime or tooling, and whether a peer dependency conflicts. Show packages that must move together as one group with one choice. Study the changelog in depth only for the ones the user raises, in Step 3.
 
-When a release age policy applies and the latest version is inside its window, replace the target with the newest version outside the window, and say so in the table.
+When a release age policy applies and the latest version is inside its window, replace the target with the newest version outside the window, and say so in the table. When this happens to one package of a group that must move together, take the whole group to the newest versions that match each other outside the window.
 
 Below the table, write the batches with their proposed messages and the offer to commit, as "Commits" in the verification strategy says, and the check commands.
 

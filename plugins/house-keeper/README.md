@@ -21,17 +21,17 @@ Requires `git` and the project's own package manager. `npm` is also used to look
 Both skills work the same way:
 
 - They start only from a clean git tree. With uncommitted changes to tracked files, they stop and ask you to commit or stash first, so that undoing a batch never touches your work
-- They show the whole plan and wait for your approval before they change any tracked file. Two things happen before that: when `node_modules` is missing or stale, they install from the lockfile, and deps-audit tries removing old overrides one at a time, undoing each trial at once
+- They show the whole plan and wait for your approval before they change any tracked file. Two things happen before that: when `node_modules` is missing or stale, they install from the lockfile, and deps-audit tries removing old overrides and audit exclusions, one at a time and then together, undoing each trial at once
 - They check each batch with the project's own typecheck, lint, tests and build, against a baseline taken before the first batch. When a batch fails, they ask whether to fix it or skip the package, and skipping undoes only that batch
 - They respect a release age policy (install only versions that have been public for some time), pnpm's default one included
 
 ### `/house-keeper:deps-outdated`
 
-Updates outdated dependencies in batches sized by risk: patches together, minor updates of tooling together, minor updates of runtime packages one at a time, and majors one at a time with the full suite. For each major you choose to raise it, stay within the current range, or skip it. A subagent studies a major's changelog before it is raised.
+Updates outdated dependencies in batches sized by risk: patches together, minor updates of tooling together, minor updates of runtime packages one at a time, and majors one at a time with the full suite. Packages that must move together, such as `react` and `react-dom`, count as one. For each major you choose to raise it, stay within the current range, or skip it. A subagent studies a major's changelog before it is raised.
 
 ### `/house-keeper:deps-audit`
 
-Resolves what `pnpm audit`, `npm audit` or `yarn audit` reports. It first checks which overrides from earlier fixes are no longer needed. Then it classifies each vulnerability by severity and by whether your code reaches the vulnerable feature, and fixes it by the mildest route that works: an update in range, a newer direct dependency, and only for a serious and reachable vulnerability an override. What it does not fix, it reports with the reason.
+Resolves what `pnpm audit`, `npm audit` or `yarn audit` reports. It first checks which overrides and audit exclusions from earlier runs are no longer needed. Then it classifies each vulnerability by severity and by whether your code reaches the vulnerable feature, and fixes it by the mildest route that works: an update in range, a newer direct dependency, and only for a serious and reachable vulnerability an override. What it does not fix, it reports with the reason.
 
 It never runs `pnpm audit --fix` or `npm audit fix`, which change more than the items you approved.
 

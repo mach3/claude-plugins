@@ -27,9 +27,15 @@ Notes:
 
 ## The baseline
 
-Run the full suite (lint, typecheck, unit tests, build, and any e2e that can run) once after the plan is approved and before the first batch. When it fails, stop, show the failures, and ask whether to go on.
+**When the approval arrives, read the status again before anything else.** The user may have worked while the plan waited. When a tracked file is now modified or anything is staged, stop as in the first precondition. When `HEAD` is not the commit the plan was made on, go back to the preconditions and make the plan again. Add new untracked files to the recorded names.
+
+Then run the full suite (lint, typecheck, unit tests, build, and any e2e that can run) once after the plan is approved and before the first batch. When it fails, stop, show the failures, and ask whether to go on. Read the status after it, to know which files the checks write.
 
 From then on, a batch **passes** when it has no failure the baseline did not have. That answers "did this fail before the update?" without taking the update back.
+
+## Waiting for the user during the run
+
+Before each question you ask after the baseline, save a copy of each file the run has changed, outside the repository. When the user replies, compare the files with those copies, and the status and `HEAD` with what they were: the status alone does not show an edit to a file the run had already changed. Add new untracked files to the recorded names and go on. Any other difference is the user's work, so ask what to do with it first. Do not run the baseline again.
 
 ## Applying a batch
 
@@ -37,26 +43,31 @@ For each batch, in this order:
 
 1. Update, with the commands below, and make the code changes it needs
 2. Check `pnpm-workspace.yaml` for an exclusion the user did not approve, as the release age policy file says
-3. Compare the versions in the lockfile, and the ranges in the manifests, with the approved plan. When a range resolved to a newer version than approved, write the approved version exactly, install, put the range back, and install again: the lockfile then keeps the approved version. When it still differs from the plan, undo the batch and ask the user
+3. Compare the versions in the lockfile, and the ranges in the manifests, with the approved plan. When a range resolved to a newer version than approved, write the approved version exactly, install, put the range back, and install again: the lockfile then keeps the approved version. On yarn v1 the last install would move to the newest version again. So before it, also edit `yarn.lock`: take the key `<pkg>@<range>` off the entry that has it, if there is one (delete the entry only when it has no other key, because the other keys are the locks of other packages), and change the key `<pkg>@<version>` to `<pkg>@<range>`. Afterwards, check the version in `node_modules` too: with two entries under one key, yarn installs the newer one and gives no error. When it still differs from the plan, undo the batch and ask the user
 4. Take the list of the batch's files (see "Checkpoints and undoing a batch")
-5. Run the checks for its class. When one fails, follow "When a batch fails its checks"
+5. Run the checks for its class. When one fails, follow "When a batch fails its checks". Read the status after them, to know which files they wrote
 6. Commit it, or take a checkpoint. Only then start the next batch
 
 | | Within the semver range | Beyond it, majors included |
 |---|---|---|
 | pnpm | `pnpm update <pkg>` | `pnpm update <pkg> --latest`, or `pnpm add <pkg>@<version>` |
 | npm | `npm update <pkg>` | `npm install <pkg>@<version>` |
-| yarn v1 | `yarn upgrade <pkg>` | `yarn upgrade <pkg>@<version>` |
+| yarn v1 | `yarn upgrade <pkg>`; in workspaces, delete its entry from `yarn.lock` and run `yarn install` | `yarn add '<pkg>@<range>'`, with the range as it should stand in the manifest; when the approved version is not the newest in that range, add the exact version first and put the range back as step 3 says |
 | yarn berry | `yarn up -R <pkg>` | `yarn up <pkg>@<version>` |
 
 - For a direct dependency, when the target is not the newest version the command would pick, name the version, also within the range: a release age policy that lives only in Renovate, Dependabot or a written rule does not stop `npm update <pkg>` from taking a version inside the window. Never name a version for a transitive package with `npm install` or `pnpm add`: that adds it as a direct dependency. When the newest version in its range is inside the window, ask the user
-- Keep the style of the range. `npm install <pkg>@<version>` turns a pin (`1.2.3`) or a `~` range into `^`: add `--save-exact` or `--save-prefix='~'`. With yarn, look at the manifest and correct the range by hand when it changed
-- When a pnpm workspace declares the package as `catalog:`, do not name a version with `pnpm add`: it replaces the reference in that one manifest and leaves the catalog as it was. Change the version under `catalog` or `catalogs` in `pnpm-workspace.yaml` and run `pnpm install`
-- Keep each package in the group it is in now (dependencies or devDependencies): `pnpm add` and `npm install` need `-D` for the latter
+- Keep the style of the range. `npm install <pkg>@<version>` turns a pin (`1.2.3`) or a `~` range into `^`: add `--save-exact` or `--save-prefix='~'`. With yarn berry, look at the manifest and correct the range by hand when it changed
+- When a pnpm workspace declares the package as `catalog:`, do not name a version with `pnpm add`: it replaces the reference in that one manifest and leaves the catalog as it was. Change the version under `catalog` or `catalogs` in `pnpm-workspace.yaml` and run `pnpm install`; within the range, `pnpm update <pkg> -r` works too on pnpm 10 and later (pnpm 9 changes nothing and gives no error). Never update such a package with `--filter`: the catalog changes for every workspace, but the others stay locked to the old version. All the workspaces that use the entry are one batch
+- Keep each package in the group it is in now (dependencies or devDependencies): `pnpm add`, `npm install` and `yarn add` need `-D` for the latter, and `-O` for optionalDependencies. At the root of a yarn v1 workspaces project, `yarn add` also needs `-W`. Do not use `yarn upgrade <pkg>@<version>` on v1: in a workspace it also adds a devDependency to `dependencies`. `yarn upgrade <pkg>` without a version changes nothing there, and gives no error
 - In a pnpm monorepo, narrow the target with `--filter <workspace>`, and use `-r` for a patch bundle across all workspaces. In npm, use `-w <workspace>`. In yarn, run the command in the workspace's directory
 - `pnpm update` also raises the range in `package.json` of a direct dependency; `npm update` changes only the lockfile. Both are expected
 
 ## Checks per class
+
+Two rules come before the classes:
+
+- **Packages that must move together count as one package.** These are packages tied by peer dependencies or released in step, such as `react`, `react-dom` and their `@types`, or a framework and its own plugins. Raise them in one batch, in the class of the largest change among them. Put in only the ones that cannot be raised alone. Do not rely on the package manager to stop a mismatch: npm can install one with only a warning
+- **In 0.x, the first number that is not zero counts as the major.** 0.4 to 0.5 is a major, and so is 0.0.3 to 0.0.4, because semver ranges allow a breaking change there
 
 ### Patch (only x.y.Z goes up)
 
@@ -74,7 +85,7 @@ When in doubt, treat it as runtime: err on the side of isolating.
 
 ### Major
 
-- **Always one at a time.** With two majors raised together, nobody can tell which one broke things. Never mix here
+- **Always one at a time** (one package, or one group that must move together). With two unrelated majors raised together, nobody can tell which one broke things. Never mix here
 - Checks: the full suite
 
 ### After the last patch or minor batch
@@ -103,15 +114,17 @@ Several uncommitted batches can sit in the same manifest and lockfile. So a batc
 
 **The checkpoint** is the state after the last batch that passed:
 
-- With commits on, it is `HEAD`
-- With commits off, it is `HEAD` plus copies. After each batch passes, make a new numbered directory under one temporary directory outside the repository, and copy into it every file the run has changed or created so far, with its path, and a list of the files the run deleted. Name the directory in your message when you make it, and in the final report
+- With commits on, it is `HEAD`, plus copies of any settings file git cannot restore (see the preconditions)
+- With commits off, it is `HEAD` plus copies. After each batch passes, make a new numbered directory under one temporary directory outside the repository, and copy into it every file the run has changed or created so far, with its path, a list of the files the run deleted, and the recorded names of the user's untracked files, and the commit `HEAD` is at. Name the directory in your message when you make it, and in the final report
 
-**To undo a batch**, bring every file that differs now, and every file in the checkpoint, back to its state at the checkpoint:
+**After an interrupted run** with commits off, the tree holds its batches, and the next run stops at the first precondition. When the user can name the checkpoint directory of that run, offer to go back to its last checkpoint by the steps below, so that they can commit or stash the batches that passed. Do it only when `HEAD` is still the commit the checkpoint names. You cannot tell the changes of that run from what the user did afterwards, so first list every file that would be overwritten or removed, and wait for the user to confirm.
+
+**To undo a batch**, bring every file that differs now, and every file in the checkpoint, back to its state at the checkpoint. Leave out a file whose change came from neither the run nor its checks: it is the user's, so ask about it instead of restoring it.
 
 1. The checkpoint holds a copy: copy it back
 2. The checkpoint lists it as deleted: remove it
 3. Otherwise, `HEAD` has it: `git restore --source=HEAD --staged --worktree -- <file>`, naming each file
-4. Otherwise the batch created it: remove it, but only when its name is not among the untracked files recorded in the preconditions. Those belong to the user
+4. Otherwise the batch created it: remove it, but only when its name is not among the recorded names of untracked files, including those added after a wait. Those belong to the user
 
 Then install from the frozen lockfile, so that `node_modules` matches it: `pnpm install --frozen-lockfile`, `npm ci`, `yarn install --frozen-lockfile` (v1) or `yarn install --immutable` (berry).
 
@@ -126,7 +139,7 @@ Then install from the frozen lockfile, so that `node_modules` matches it: `pnpm 
 
 These skills have no commit procedure of their own. They commit only when the user asks for it.
 
-1. **The approval gate offers it.** Show the batches as a table with `#`, type, target (packages and files) and a proposed commit message. One row is one batch by the rules above: the patch bundle, the tooling minor bundle, one runtime minor, or one major. In an audit, each override added or removed is also a row, and so are the approved audit exclusions together. Then say in the text that you will commit each batch if the user asks for it, that a plain "go ahead" leaves everything uncommitted, and that uncommitted batches cannot be split into commits later, because they all rewrite the same manifest and lockfile
+1. **The approval gate offers it.** Show the batches as a table with `#`, type, target (packages and files) and a proposed commit message. One row is one batch by the rules above: the patch bundle, the tooling minor bundle, one runtime minor, or one major, where packages that must move together count as one. In an audit, each override added or removed is also a row, and so are, together, the audit exclusions to add and the obsolete ones to remove. An exclusion that goes because its vulnerability is now fixed belongs to the row of that fix. Then say in the text that you will commit each batch if the user asks for it, that a plain "go ahead" leaves everything uncommitted, and that uncommitted batches cannot be split into commits later, because they all rewrite the same manifest and lockfile
 2. **Only an explicit request turns commits on**, in reply to the gate or earlier in the conversation. When it came earlier, the gate says that commits are on. With commits on, approving the plan also approves the messages in the table
 3. **Commit each batch as soon as it passes, before starting the next one.** Follow the user's or the project's commit rules, and their commit skill when there is one: for example, stage the files of the batch by name and call `/flow:commit --pre-approved <message>`. Without any, run `git add -- <files>` and then `git commit -m "<message>"`, as separate calls. Never add files that are not part of the batch
 4. **Confirm that the commit succeeded before the next batch.** When it fails, is held back, or a commit hook changes files, stop: keep the files, report the state of the index, and do not start the next batch. Its changes would mix into the same files
