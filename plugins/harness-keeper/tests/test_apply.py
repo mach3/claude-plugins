@@ -561,6 +561,93 @@ class PlanTest(unittest.TestCase):
         self.a.p.write(".claude/settings.json", "{")
         self.assertEqual(self.a.verify()["broken"], [".claude/settings.json"])
 
+    def test_a_link_swapped_for_the_same_text_is_outside_the_plan(self):
+        swaps = {"a file": lambda path: write(path, CLAUDE),
+                 "another link": lambda path: os.symlink("docs/other.md", path)}
+        for name, swap in swaps.items():
+            with self.subTest(name):
+                a = Apply(self, {"AGENTS.md": CLAUDE, "docs/other.md": CLAUDE})
+                os.symlink("AGENTS.md", a.p.path("CLAUDE.md"))
+                a.prepare_findings(stored(TABS))
+                a.accept(fix([stored(TABS)["id"]], ["AGENTS.md"]))
+                a.p.write("AGENTS.md", "Use spaces everywhere.\n")
+                self.assertEqual(a.verify()["outside_plan"], [])
+                os.remove(a.p.path("CLAUDE.md"))
+                swap(a.p.path("CLAUDE.md"))
+                self.assertEqual(a.verify()["outside_plan"], ["CLAUDE.md"])
+
+    def test_a_committed_link_whose_target_a_fix_creates_is_not_outside_the_plan(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, ".claude/rules/a.md": "A.\n"})
+        os.symlink("../shared/style.md", a.p.path(".claude/rules/style.md"))
+        git(a.p.root, "add", "-f", ".claude")
+        git(a.p.root, "commit", "-qm", "link")
+        a.prepare_findings(stored(TABS))
+        a.accept(fix([stored(TABS)["id"]], [".claude/shared/style.md"]))
+        a.p.write(".claude/shared/style.md", "Style.\n")
+        self.assertEqual(a.verify()["outside_plan"], [])
+
+    def test_a_link_that_spells_the_planned_file_in_another_case(self):
+        a = Apply(self, {"AGENTS.md": CLAUDE})
+        if not os.path.exists(a.p.path("agents.md")):
+            self.skipTest("the file system tells case apart")
+        os.symlink("agents.md", a.p.path("CLAUDE.md"))
+        a.prepare_findings(stored(TABS))
+        a.accept(fix([stored(TABS)["id"]], ["AGENTS.md"]))
+        a.p.write("AGENTS.md", "Use spaces everywhere.\n")
+        self.assertEqual(a.verify()["outside_plan"], [])
+
+    def test_a_link_to_a_name_that_is_not_utf8_does_not_stop_the_plan(self):
+        os.symlink(b"caf\xe9.txt", os.fsencode(self.a.p.path("note")))
+        self.a.accept(fix([self.tabs, self.spaces]))
+        self.assertEqual(self.a.verify()["outside_plan"], [])
+
+    def test_a_file_broken_before_the_run_is_not_blamed_on_the_edits(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, "config/data.json": "{ bad\n"})
+        os.makedirs(a.p.path(".claude"))
+        os.symlink("../config/data.json", a.p.path(".claude/data.json"))
+        a.prepare_findings(stored(TABS))
+        a.accept(fix([stored(TABS)["id"]], ["config/data.json"]))
+        self.assertEqual(a.verify()["broken"], [])
+
+    def test_a_trailing_comma_an_edit_leaves_is_broken(self):
+        self.a.p.write(".gitignore", ".claude/settings.json\n")
+        self.a.accept(fix([self.tabs, self.spaces], [".claude/settings.json"]))
+        self.a.p.write(".claude/settings.json", '{"permissions": {"allow": [],}}\n')
+        self.assertEqual(self.a.verify()["broken"], [".claude/settings.json"])
+
+    def test_a_linked_skill_named_like_an_excluded_directory_grants(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, ".claude/skills/a/SKILL.md": "---\nname: a\n---\n",
+                         ".claude/common/w/SKILL.md": "---\nname: w\ndescription: W.\n---\n"})
+        os.symlink("../common/w", a.p.path(".claude/skills/worktrees"))
+        a.prepare_findings(stored(TABS))
+        files = a.accept(fix([stored(TABS)["id"]], [".claude/common/w/SKILL.md"]))
+        self.assertEqual(files[".claude/common/w/SKILL.md"]["flags"], ["grants"])
+
+    def test_a_broken_file_is_named_though_only_its_link_shows_the_format(self):
+        cases = {".claude/settings.json": ("config/settings.jsonc", "{}\n", b"{"),
+                 ".claude/rules/r.md": ("docs/RULES", "Rules.\n", b"\xff\n")}
+        for link, (rel, text, broken) in cases.items():
+            with self.subTest(link):
+                a = Apply(self, {"CLAUDE.md": CLAUDE, rel: text})
+                os.makedirs(os.path.dirname(a.p.path(link)))
+                os.symlink(a.p.path(rel), a.p.path(link))
+                a.prepare_findings(stored(TABS))
+                a.accept(fix([stored(TABS)["id"]], [rel]))
+                self.assertEqual(a.verify()["broken"], [])
+                with open(a.p.path(rel), "wb") as f:
+                    f.write(broken)
+                self.assertEqual(a.verify()["broken"], [rel])
+
+    def test_a_file_a_dangling_link_leads_to_grants(self):
+        a = Apply(self, {"CLAUDE.md": CLAUDE, ".claude/skills/a/SKILL.md": "---\nname: a\n---\n",
+                         ".claude/commands/a.md": "A.\n"})
+        os.symlink("../common/w", a.p.path(".claude/skills/w"))
+        os.symlink("../common/c.md", a.p.path(".claude/commands/c.md"))
+        a.prepare_findings(stored(TABS))
+        files = a.accept(fix([stored(TABS)["id"]],
+                             [".claude/common/w/SKILL.md", ".claude/common/c.md"]))
+        self.assertEqual([f["flags"] for f in files.values()], [["grants"]] * 2)
+
     def test_what_can_run_grants(self):
         a = Apply(self, {"CLAUDE.md": CLAUDE + "@scripts/guard.sh\n", "scripts/guard.sh": "true\n",
                          ".claude/agents/a.md": "---\nname: a\ndescription: A.\n---\n",

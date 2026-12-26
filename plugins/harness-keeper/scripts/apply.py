@@ -408,8 +408,21 @@ def _render(records, groups):
 
 
 def _unparsed(harness):
-    return sorted(set(harness.undecodable)
-                  | {rel for rel, parsed in harness.json.items() if parsed.state == "error"})
+    out = {rel: parsed.state for rel, parsed in harness.json.items() if parsed.state != "ok"}
+    out.update((rel, "error") for rel in harness.undecodable)
+    return out
+
+
+def _broken(harness, planned, before):
+    """A file that did not parse at prepare is the user's own problem, whatever name it had."""
+    rank = {"trailing": 1, "error": 2}
+    now = _unparsed(harness)
+
+    def worst(states, rel):
+        return max((rank[s] for name, s in states.items() if _same_file(harness, name, rel)),
+                   default=0)
+
+    return sorted(rel for rel in planned if worst(now, rel) > worst(before, rel))
 
 
 def prepare(parent, source, cwd=None):
@@ -560,11 +573,19 @@ def _grants(rel):
     return ".claude" in rel.split("/")[:-1] and not rel.endswith(READ_AS_TEXT)
 
 
-def _linked_directories(harness):
-    """harness.files holds no symlink to a directory, such as .claude/skills."""
-    out = []
+def _dangling_links(harness):
+    return [rel for rel in harness.candidates()
+            if is_harness(rel, harness.in_git) and is_utf8(rel) and not harness.exists(rel)
+            and os.path.islink(harness.abs(rel))]
+
+
+def _unlisted_links(harness):
+    """harness.files holds no symlink to a directory, such as .claude/skills, or to a file that
+    does not exist yet."""
+    out = _dangling_links(harness)
     for base, names, _ in os.walk(harness.abs(".claude")):
-        names[:] = [n for n in names if n not in EXCLUDED_DIRS]
+        if harness.rel(base) == ".claude":
+            names[:] = [n for n in names if n not in EXCLUDED_DIRS]
         out += [harness.rel(os.path.join(base, n)) for n in names
                 if os.path.islink(os.path.join(base, n))]
     if harness.in_git:
@@ -632,6 +653,7 @@ def _watched(harness):
     not a new file, and the baseline cannot hold a name that is not UTF-8."""
     out = {rel for rel in harness.files if is_harness(rel, harness.in_git)}
     out.update(rel for rel in SECRET_FILES if harness.exists(rel))
+    out.update(_dangling_links(harness))
     if harness.in_git:
         out.update(rel for rel in ls_files(harness.root, "--modified", "--others",
                                            "--exclude-standard")
@@ -639,10 +661,31 @@ def _watched(harness):
     return out
 
 
+def _link_target(harness, rel):
+    """None when rel is no symlink. The target's name may not be UTF-8, which JSON cannot hold."""
+    if not _symlink(harness.root, rel):
+        return None
+    return _real(harness, rel).encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def _first_state(harness):
     names = _watched(harness) | set(harness.files)
+    targets = {rel: _link_target(harness, rel) for rel in names}
     return {"hashes": {rel: inspection.sha256(harness.abs(rel)) for rel in names},
-            "links": {rel: _real(harness, rel) for rel in names if _symlink(harness.root, rel)}}
+            "links": {rel: target for rel, target in targets.items() if target is not None}}
+
+
+def _outside_plan(harness, baseline, edited, planned):
+    before, links = baseline["hashes"], baseline["links"]
+
+    def changed(rel):
+        if rel not in before or _link_target(harness, rel) != links.get(rel):
+            return True
+        if rel in links and any(_same_file(harness, rel, e) for e in edited):
+            return False
+        return inspection.sha256(harness.abs(rel)) != before[rel]
+
+    return sorted(rel for rel in (set(before) | _watched(harness)) - planned if changed(rel))
 
 
 def plan(run):
@@ -666,7 +709,7 @@ def plan(run):
         problems += ["fix %d: %s is in both files and delete" % (fix["number"], rel)
                      for rel in fix["files"] if rel in fix["delete"]]
     tracked = ls_files(harness.root, "--cached") if harness.in_git else set()
-    links = _linked_directories(harness)
+    links = _unlisted_links(harness)
     files = [{"path": rel, "exists": os.path.lexists(harness.abs(rel)),
               "flags": _flags(harness, rel, tracked, links)} for rel in paths]
     if not problems:
@@ -829,21 +872,15 @@ def verify(run, numbers):
                                       harness, guarded)
     verdicts.update(inspected)
     new, uncovered = _appeared(state["lint"], after, state["coverage"], harness, guarded)
-    before = baseline["hashes"]
-    linked = {rel for rel, real in baseline["links"].items()
-              if real in edited and _real(harness, rel) == real}
-    outside = sorted(rel for rel in (set(before) | _watched(harness)) - planned - linked
-                     if rel not in before
-                     or inspection.sha256(harness.abs(rel)) != before[rel])
+    outside = _outside_plan(harness, baseline, edited, planned)
     # The harness leaves out a new file that git ignores.
     for rel in edited:
         if harness.exists(rel):
             harness.add(rel)
-    unparsed = {_real(harness, rel) for rel in _unparsed(harness) if rel not in state["unparsed"]}
     return {"findings": [{"id": r["id"], "fix": n, "status": verdicts[r["id"]][0],
                           "reason": verdicts[r["id"]][1]} for n, r in approved],
             "new": new, "uncovered": uncovered, "outside_plan": outside,
-            "broken": sorted(unparsed & planned), "judge": judge}
+            "broken": _broken(harness, planned, state["unparsed"]), "judge": judge}
 
 
 def main(argv, cwd=None):

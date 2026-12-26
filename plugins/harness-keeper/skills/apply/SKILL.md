@@ -118,6 +118,6 @@ When an approved finding `remains`, or `broken` names a file, correct all of it 
 1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed.
 2. `new`: problems lint reports only since the edits. `uncovered`: older problems that a check which could not run before now shows.
 3. `outside_plan`: files that changed although no approved fix names them. Someone else may have changed them; say "changed outside the plan".
-4. Any file still in `broken`, first of all: Claude Code cannot read it until its syntax is repaired.
+4. Any file still in `broken`, first of all: the program that reads it may reject it until its syntax is repaired.
 5. The files you changed, the backup directories when there are any, and that nothing was committed.
 6. For an issue: that it was not closed or changed.

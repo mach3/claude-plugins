@@ -285,7 +285,7 @@ class Harness:
     def exists(self, rel):
         return os.path.exists(self.abs(rel))
 
-    def _candidates(self):
+    def candidates(self):
         if self.in_git:
             names = ls_files(self.root, "--cached", "--others", "--exclude-standard")
         else:
@@ -341,7 +341,7 @@ class Harness:
             self.markdown[rel] = Markdown(text)
 
     def _discover(self):
-        for rel in sorted(set(self._candidates())):
+        for rel in sorted(set(self.candidates())):
             if is_harness(rel, self.in_git) and self._accept(rel):
                 self.add(rel)
         queue = [rel for rel in self.files if rel.split("/")[-1] in MEMORY_NAMES]
