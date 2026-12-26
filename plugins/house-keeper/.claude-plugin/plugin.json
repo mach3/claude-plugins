@@ -1,0 +1,11 @@
+{
+  "name": "house-keeper",
+  "description": "Skills for the periodic upkeep of a project: deps-audit (resolve vulnerable dependencies by risk) and deps-outdated (update outdated dependencies in verified batches), for pnpm, npm and yarn",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["dependencies", "audit", "outdated", "security", "pnpm", "npm", "yarn"]
+}

@@ -26,6 +26,12 @@
       "category": "development"
     },
     {
+      "name": "house-keeper",
+      "source": "./plugins/house-keeper",
+      "description": "Skills for the periodic upkeep of a project: deps-audit (resolve vulnerable dependencies by risk) and deps-outdated (update outdated dependencies in verified batches), for pnpm, npm and yarn",
+      "category": "development"
+    },
+    {
       "name": "worktree",
       "source": "./plugins/worktree",
       "description": "Skills for working in git worktrees",
