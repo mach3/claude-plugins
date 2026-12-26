@@ -44,7 +44,8 @@ Resolve three inputs. A calling skill passes them explicitly; otherwise derive t
   branch), the changed `files` with their changed lines in `hunks`, `untracked`, and `kinds`. When it
   exits non-zero, or its `warnings` list is not empty, ask the user for the base and run it again
   with `--base`. State the chosen base.
-- **Intent** — the implementation plan, or the request the change answers. Without a plan, review
+- **Intent** — the implementation plan and its issue's completion criteria, or the one of them that
+  exists; without either, the request the change answers. Without a plan or criteria, review
   against the evident intent of the change and the user's request, and treat any fix that would
   change intended behavior as out of scope.
 - **Excluded changes** — paths or hunks between the base and the working tree that the task does not
@@ -151,7 +152,9 @@ test command is the reason, record that instead of A and D. `/flow:test-essentia
 itself, for example when the only `code` is a file no test can exercise; record its reason.
 
 A real bug it finds in the code under test is a defect: fix it within the intent as in step 3, or
-report it when the fix needs a product or architecture decision.
+report it when the fix needs a product or architecture decision. After the fix, rerun the test the
+bug left failing and write, within the caps of `/flow:test-essentials`, those it kept from being
+written. When the bug is only reported, name with it the test left failing and the tests not written.
 
 ## 6. Principles review
 
@@ -297,8 +300,10 @@ example `A=[comment] D=[comment]; step 6 needs code`.
 - comment optimization result: skipped with its reason, or the patch path, comments deleted, fixed,
   and replaced by tests or code (counts by reason), proposed function extractions, and possible
   bugs with how each was resolved;
-- test optimization result: skipped with its reason, or tests added, removed, and rewritten;
-  off-list tests flagged for the user to decide; critical gaps left over the caps;
+- test optimization result: skipped with its reason, or tests added, corrected, removed, and rewritten;
+  off-list tests flagged for the user to decide; required cases left without a test, each with its
+  reason; cases left out because only a live run or reading can check them; critical gaps left over
+  the caps;
 - principles review result: skipped with its reason, or the principles checked, findings applied,
   and findings retained with the principle and reason;
 - defect review result: skipped with its reason, or the `/code-review` findings fixed, whether the

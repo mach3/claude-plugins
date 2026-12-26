@@ -10,6 +10,7 @@ import report
 from .harness import LOCAL_FILES, SETTINGS, Skip, finding, git, inside
 
 MIN_SESSIONS = 10
+SECRET_FILES = (".mcp.json",) + SETTINGS
 MIN_SECRET_CHARS = 8
 SERVER_LISTS = ("enabledMcpjsonServers", "disabledMcpjsonServers")
 SECRET_WORD = re.compile(r"(?:TOKEN|SECRET|PASSWORD|API[_-]?KEY|ACCESS[_-]?KEY"
@@ -164,9 +165,25 @@ def _day(timestamp):
     return datetime.datetime.fromtimestamp(timestamp, datetime.timezone.utc).strftime("%Y-%m-%d")
 
 
-def m1(h):
+def _server_quote(name):
+    return "mcpServers.%s" % name
+
+
+def _active_servers(h):
     disabled = {n for _, n in _server_lists(h)["disabledMcpjsonServers"]}
-    servers = [name for name in _servers(h) if name not in disabled]
+    return [name for name in _servers(h) if name not in disabled]
+
+
+def m1_server_active(h, finding):
+    """Whether the server of an M1 finding is still configured and not disabled; raises Skip
+    when that cannot be read. Rerunning m1 after a fix tells nothing: it counts sessions since
+    .mcp.json last changed, so the edit itself silences it."""
+    return finding["locations"][0]["quote"] in {report.redact(_server_quote(name))
+                                                for name in _active_servers(h)}
+
+
+def m1(h):
+    servers = _active_servers(h)
     if not servers:
         return []
     since = _since(h)
@@ -186,7 +203,7 @@ def m1(h):
         if any(c.startswith(prefix) for c in called):
             continue
         out.append(finding("M1", "warning", "MCP server is never called",
-                           [(".mcp.json", None, "mcpServers.%s" % name)],
+                           [(".mcp.json", None, _server_quote(name))],
                            "No call to this server in the local transcripts: %s." % period,
                            "Remove the server if the project no longer needs it; its tool "
                            "definitions take context in every session."))
@@ -200,7 +217,7 @@ def m2(h):
     for rel, name in lists["disabledMcpjsonServers"]:
         if name in servers:
             out.append(finding("M2", "warning", "Disabled MCP server is still configured",
-                               [(".mcp.json", None, "mcpServers.%s" % name),
+                               [(".mcp.json", None, _server_quote(name)),
                                 (rel, None, "disabledMcpjsonServers: %s" % name)],
                                "The server is defined in .mcp.json but disabled in settings.",
                                "Remove the server from .mcp.json if it is not used."))
@@ -236,6 +253,16 @@ def _literal_secret(key, value):
     elif not _secret_name(key):
         return False
     return len(literal) >= MIN_SECRET_CHARS
+
+
+def unchecked_for_secrets(h):
+    """{file: reason} of the SECRET_FILES m3 stays silent about without having checked them."""
+    out = {}
+    for rel in SECRET_FILES:
+        parsed = h.json.get(rel)
+        if h.exists(rel) and (parsed is None or parsed.state == "error"):
+            out[rel] = "cannot be read as JSON, so it cannot be checked for secrets"
+    return out
 
 
 def m3(h):

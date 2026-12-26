@@ -22,7 +22,7 @@
     {
       "name": "harness-keeper",
       "source": "./plugins/harness-keeper",
-      "description": "Skills that keep a project's Claude Code harness (CLAUDE.md, skills, settings, hooks, MCP) lean and correct: lint, inspect and audit, with a shared report",
+      "description": "Skills that keep a project's Claude Code harness (CLAUDE.md, skills, settings, hooks, MCP) lean and correct: lint, inspect and audit, with a shared report, and apply, which fixes the approved findings",
       "category": "development"
     },
     {

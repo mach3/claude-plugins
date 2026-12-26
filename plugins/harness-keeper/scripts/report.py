@@ -74,6 +74,10 @@ def redact(text):
     return TOKEN.sub("<redacted>", text)
 
 
+def one_line(value):
+    return " ".join(redact(value).split()) if isinstance(value, str) else ""
+
+
 def _redacted(value):
     return redact(value) if isinstance(value, str) else value
 
@@ -131,6 +135,10 @@ def finding_id(finding):
     key = json.dumps([finding["check"], [list(p) for p in pairs]], ensure_ascii=False,
                      sort_keys=True, separators=(",", ":"))
     return "%s-%s" % (finding["check"], hashlib.sha256(key.encode("utf-8")).hexdigest()[:8])
+
+
+def finding_files(finding):
+    return tuple(sorted({normalize_file(loc["file"]) for loc in finding["locations"]}))
 
 
 def validate(draft):
@@ -520,13 +528,16 @@ def _cell(text):
     return " ".join(str(text).split()).replace("|", "\\|")
 
 
+def render_location(lines, loc):
+    where = loc["file"] if loc.get("line") is None else "%s:%d" % (loc["file"], loc["line"])
+    lines.append("- `%s`" % where)
+    lines += ["  > %s" % quoted for quoted in loc["quote"].splitlines()]
+
+
 def render_finding(lines, f):
     lines += ["#### %s: %s" % (f["id"], _cell(f["title"])), ""]
     for loc in f["locations"]:
-        where = loc["file"] if loc.get("line") is None else "%s:%d" % (loc["file"], loc["line"])
-        lines.append("- `%s`" % where)
-        for quoted in loc["quote"].splitlines():
-            lines.append("  > %s" % quoted)
+        render_location(lines, loc)
     s = f["suggestion"]
     lines.append("- Evidence: %s" % _cell(f["evidence"]))
     lines.append("- Suggestion (%s): %s" % (s["action"], _cell(s["detail"])))

@@ -15,7 +15,7 @@ Requires Python 3.9 or later (standard library only). git is optional: outside a
 
 ## Status
 
-v1 is in progress. This version has `lint`, `inspect` and `audit`; `ablate` and `probe` are not available yet. The design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
+v1 (`lint`, `inspect` and `audit`) is complete, and v2 has started with `apply`; `ablate` and `probe` are not available yet. The design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
 
 ## Skills
 
@@ -54,7 +54,7 @@ Severity and kind are fixed per check, not chosen by the judge. Each finding's `
 
 ### `/harness-keeper:audit`
 
-Runs inspect (which runs lint's checks), groups the findings that one change fixes, and writes one report with those groups. Then it shows every issue draft in full and asks once whether to file them all; nothing is filed without that answer. It never changes the harness. Besides git, the only program the scripts start is gh, for read-only calls; the issues are created by the skill itself, one `gh api` call per draft, so the user's own permission rules apply to them.
+Runs inspect (which runs lint's checks), groups the findings that one change fixes, and writes one report with those groups. Then it shows every issue draft in full and asks once: file them all, fix the findings now with [`apply`](#harness-keeperapply), or do nothing. Nothing is filed without that answer, and the choice to fix is offered whether or not there is anything to file. It never changes the harness. Besides git, the only program the scripts start is gh, for read-only calls; the issues are created by the skill itself, one `gh api` call per draft, so the user's own permission rules apply to them.
 
 How it files depends on the project:
 
@@ -83,6 +83,40 @@ The JSON is one line, with `<`, `>`, `&` and `` ` `` escaped, so the block canno
 
 `scripts/audit.py` runs after inspection.py's `prepare` and `check`: `merge RUN` merges the findings and looks up the open issues, and `finish RUN` repairs the groups the model wrote, writes the report, and writes the drafts into `<report>.issues/` beside it (`<n>.md` for reading, and `<n>.json`, the request body for GitHub, in `github` mode). `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
 
+### `/harness-keeper:apply`
+
+Fixes findings from a report or from an issue `audit` filed. It checks which findings still hold, plans the smallest fixes, shows them in one list and asks once, makes only the approved edits, and then checks each finding again. The edits stay uncommitted; it writes no report and changes no issue.
+
+| Argument | Source |
+|---|---|
+| none, or `latest` | The newest report |
+| the path of a report's `.json` | That report |
+| an issue's number or URL | The findings block of that issue. Only issues in the github.com repository `origin` points to, opened by its owner, a member or a collaborator |
+
+Each finding gets one status before anything is planned:
+
+| Status | When | Fixed |
+|---|---|---|
+| `holds` | lint reports it again, or every quote `inspect` gave is still in its file | yes |
+| `changed` | Some of `inspect`'s quotes are gone, but every file it quoted is there | yes, if the problem is still there |
+| `stale` | lint no longer reports it, none of `inspect`'s quotes is left, or a file it quoted is gone. An S2 or P6 finding from an issue is stale too when its entry moved in its list: run `audit` again | no |
+| `unchecked` | lint's check could not run this time | no |
+| `manual` | See below | no, the steps are shown |
+| `unjudged` | A C13 candidate `inspect` has not judged | no |
+| `ablate` | An `ablate` candidate | no, even on request |
+| `invalid` | Malformed, altered, or about a file outside the harness | no |
+
+These stay `manual`:
+
+- Literal secrets (M3), and every other finding in a file that holds one. `apply` neither reads nor edits such a file. The same goes for `.mcp.json` and the settings files when they do not parse, since they cannot be checked for secrets. Once the secret is replaced, run `audit` again: `apply` does not use what `inspect` wrote about a file while it held one, as far as an M3 finding in the same report or issue shows that it did. An issue where that finding is missing or was altered can still bring in text that repeats the old secret. A secret M3 does not look for, such as one in a server's `args`, is not covered.
+- A tracked `settings.local.json` (P5), which has to be untracked with git.
+
+A fix can edit only harness files, including a file in the project that one of them is a symlink to, and create files only under `.claude/`. For files that can change what Claude Code may run (settings, `.mcp.json`, hook and skill scripts, scripts and `package.json` files `CLAUDE.md` imports, and the frontmatter and load-time commands of skills, commands and agents), the question shows the exact lines. Files git cannot restore (untracked, with uncommitted changes, or outside git) are copied before the question to a backup directory in the session's scratchpad, which is temporary. When a file changes before a revised plan is accepted, the new text goes to a second directory and the first copy stays.
+
+Afterwards lint runs again for lint's findings, and one read-only `inspector` judges `inspect`'s findings without being told what changed. Each approved finding ends as `gone`, `remains` or `unchecked`; what remains is corrected once, and so is JSON the edits left unparsable. Problems lint shows only since the edits, and files changed outside the plan, are reported but not touched. For a lint finding, `gone` means that lint no longer reports it.
+
+`scripts/apply.py` runs in three steps: `prepare DIR SOURCE` classifies the findings into a run directory, `plan RUN` checks the planned fixes and makes the backups, and `verify RUN N...` judges the approved fixes. Each exits 0, or 2 when it could not run. It never edits the harness, and besides git it starts only gh, for one read-only call.
+
 ## Reports
 
 Each run writes one report as a JSON and Markdown pair, named by its UTC time, under `.claude/harness-keeper/reports/` of the git toplevel. A linked worktree keeps its own reports, which go away with it. The Markdown shows, in order: summary counts, coverage (which checks ran, and why the others did not), findings by severity, `ablate` candidates, and the number of rejected candidates.
@@ -101,6 +135,7 @@ The plugin never edits `.gitignore`. When the reports directory is not ignored, 
 | `scripts/lint.py` | Runs the checks in `scripts/lint_checks/` and writes a `lint` report |
 | `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; the checks the judges apply are in `scripts/inspect_checks.md` |
 | `scripts/audit.py` | Merges an inspect run with the open GitHub issues, and writes an `audit` report and its issue drafts |
+| `scripts/apply.py` | Checks which findings of a report or issue still hold, checks the planned fixes and backs files up, and judges the findings again after the edits |
 
 The plugin's PreToolUse hook lets a skill run its own scripts without a permission prompt in later turns.
 

@@ -57,7 +57,7 @@ flowchart TD
         topt{"Rerun scope.py<br/>code or test in A ∪ D<br/>and a command that runs tests?"}
         topt -- "No" --> toptSkip["Record A and D<br/>or the missing command"]
         topt -- "Yes" --> toptRun["/flow:test-essentials<br/>pass base / intent / excluded<br/>and the comment-replacing tests"]
-        toptRun --> toptOut["Added or edited tests become task-owned<br/>off-list tests and gaps over the caps go to the report"]
+        toptRun --> toptOut["Added or edited tests become task-owned<br/>off-list tests, required cases left without a test,<br/>cases only a live run or reading can check<br/>and gaps over the caps go to the report"]
     end
 
     toptSkip --> prin

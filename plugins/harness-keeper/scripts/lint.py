@@ -27,9 +27,12 @@ from lint_checks import REGISTRY  # noqa: E402
 from lint_checks.harness import Harness, Skip, config_dir  # noqa: E402
 
 
-def run_checks(harness):
+def run_checks(harness, only=None):
+    """only: the check IDs to run, or None for all of them."""
     coverage, findings = [], []
     for check, function in REGISTRY:
+        if only is not None and check not in only:
+            continue
         try:
             found = function(harness)
         except Skip as e:
@@ -45,8 +48,8 @@ def run_checks(harness):
     return coverage, findings
 
 
-def build_draft(harness):
-    coverage, findings = run_checks(harness)
+def build_draft(harness, only=None):
+    coverage, findings = run_checks(harness, only)
     return {
         "producer": "lint",
         "scope": {"in_git": harness.in_git, "files": harness.files,

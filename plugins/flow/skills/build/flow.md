@@ -38,7 +38,7 @@ flowchart TD
         s4more -- "No" --> s4c["formatter / static checks / focused tests"]
     end
 
-    s4c --> sr["5. /flow:polish<br/>base: starting HEAD / intent: the plan<br/>excluded: existing changes carried over"]
+    s4c --> sr["5. /flow:polish<br/>base: starting HEAD / intent: the plan and completion criteria<br/>excluded: existing changes carried over"]
     sr -- "correctness issue that needs<br/>a plan-level decision" --> s4
     sr --> s6
 

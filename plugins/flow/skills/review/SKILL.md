@@ -58,7 +58,7 @@ Each asset's results map onto the classes like this:
 | comments | outcome 2 (wrong) | should |
 | comments | outcomes 4, 5 and 6 | nit |
 | comments | cannot tell whether the comment or the code is wrong | question |
-| tests | critical gaps 1–3 | should |
+| tests | critical gaps 1–4 | should |
 | tests | removal rules 1 and 3 / 2 and 4 | should / nit |
 | tests | flag rule 5 | question |
 
@@ -229,11 +229,17 @@ the `allowed-tools` permission for this skill's scripts does not carry into it.
   locations.
 - **tests** — do not invoke `/flow:test-essentials`, which edits files; read and apply the section
   `## 2. Criteria` of
-  `${CLAUDE_PLUGIN_ROOT}/skills/test-essentials/SKILL.md`. Propose tests to add or remove and change
-  nothing. The behavior list is the behaviors the pull request body and the closing issues add or
-  change, one line each; the task-added tests are the tests the pull request adds or changes. When
-  the behavior list is empty, do not apply flag rule 5, and say why. A claim that no test guards a
-  behavior cites the `git grep <pattern> <headRefOid> -- <test paths>` that found nothing.
+  `${CLAUDE_PLUGIN_ROOT}/skills/test-essentials/SKILL.md`. Propose tests to add, correct or remove and
+  change nothing, so its caps do not apply. The behavior list is the behaviors the pull request body and the
+  closing issues add or change, split into lines as **Cases** there says: the closing issues'
+  completion criteria and plan test items are the required ones, and what the pull request body and
+  the closing issues' Summary and Changes state is the other behaviors. List the cases left out under
+  `Not reviewed`, each with its reason. The task-added tests are the tests the pull request adds or changes. When the
+  behavior list is empty, do not apply flag rule 5, and say why. Report the unguarded cases of one
+  behavior as one finding that lists them. A claim that no test guards a line cites the
+  `git grep <pattern> <headRefOid> -- <test paths>` that looked for one and, when it found any, the
+  closest test and which of the three citations of **Guarded** it lacks; when the pull request added
+  that test for the case, propose correcting it.
 
 ### Prompt
 
@@ -294,7 +300,8 @@ give it the highest of their classes. Then verify each merged finding yourself b
 reading each file once for all of its findings:
 
 - Read the cited lines at `headRefOid` with `git show` (removed code at the merge base).
-- For a claim that something is absent, run the `git grep` the finding cites again.
+- For a claim that something is absent, run the `git grep` the finding cites again. For a test gap,
+  check that none of its other hits guards the line.
 - For an intent-fit finding, read the cited body or issue text against the diff.
 
 Refute a finding only with code or text you quote, never with what you remember about why the
@@ -321,7 +328,7 @@ Write the report in the conversation's language:
   after a failed relaunch, apart from them;
 - the findings grouped `must` → `should` → `nit` → `question` → `good point`, each with location,
   units, finding, evidence, and `verified` or `unverified`;
-- the files no unit reviewed, with the reasons;
+- the files no unit reviewed and the cases the tests unit left out, with the reasons;
 - the refuted findings, each with the code or text that refutes it;
 - the findings dropped because they rest only on a `CLAUDE.md` outside the repository;
 - the CI section: each check with its state, as reported by GitHub;

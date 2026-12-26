@@ -1,14 +1,12 @@
-import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from helpers import Project, git, read, run, script, write
+from helpers import Project, fake_bin, git, read, run, script, snapshot, write
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(script("scripts", "audit.py")))
@@ -56,13 +54,8 @@ class Audit:
             git(self.p.root, "remote", "add", "origin", origin)
         self.gh = tempfile.TemporaryDirectory()
         test.addCleanup(self.gh.cleanup)
-        self.bin = os.path.join(self.gh.name, "bin")
-        os.makedirs(self.bin)
-        os.symlink(shutil.which("git"), os.path.join(self.bin, "git"))
-        if gh:
-            path = os.path.join(self.bin, "gh")
-            write(path, FAKE_GH % sys.executable)
-            os.chmod(path, 0o755)
+        self.bin = fake_bin(os.path.join(self.gh.name, "bin"),
+                            FAKE_GH % sys.executable if gh else None)
         self.issues([])
 
     def issues(self, *pages):
@@ -363,7 +356,7 @@ class BodyTest(unittest.TestCase):
 
     def test_a_token_cut_by_the_title_limit_is_still_redacted(self):
         token = "ghp_" + "A" * 20
-        title = audit._one_line("x" * (report.GROUP_TITLE_MAX - 10) + " " + token)
+        title = audit._group_title("x" * (report.GROUP_TITLE_MAX - 10) + " " + token)
         self.assertNotIn("ghp_", title)
         self.assertLessEqual(len(title), report.GROUP_TITLE_MAX)
 
@@ -408,21 +401,11 @@ class HarnessTest(unittest.TestCase):
     def test_audit_changes_no_file_outside_its_reports(self):
         a = Audit(self)
         a.reply(TABS)
-
-        def snapshot():
-            out = {}
-            for base, dirs, files in os.walk(a.p.root):
-                dirs[:] = [d for d in dirs if d not in (".git", "harness-keeper")]
-                for name in files:
-                    path = os.path.join(base, name)
-                    with open(path, "rb") as f:
-                        out[path] = hashlib.sha256(f.read()).hexdigest()
-            return out
-
-        before = snapshot()
+        skip = (".git", "harness-keeper")
+        before = snapshot(a.p.root, skip)
         a.call("merge")
         a.finish()
-        self.assertEqual(snapshot(), before)
+        self.assertEqual(snapshot(a.p.root, skip), before)
 
 
 class CliTest(unittest.TestCase):
