@@ -29,7 +29,7 @@ With pnpm, run the same command **once more with `--compatible`**, to get the ne
 
 ## Step 2: Classify, present the plan, and wait for approval (required)
 
-Classify each update as patch, minor (tooling), minor (runtime) or major, as "Checks per class" in the verification strategy defines them, and **show them to the user as a table** with the class and how it will be handled.
+Classify each update as patch, minor (tooling), minor (runtime) or major, as "Checks per class" in the verification strategy defines them, and **show them to the user as a table** with the class and how it will be handled. Never offer a version lower than Current. The list can hold such a row: with a prerelease installed, Latest can be an older stable version. Offer the newest in range when that is higher than Current; otherwise name the package below the table as left alone, with the reason.
 
 For a package with a major, show three columns, Current / **newest in range** (from Step 1) / Latest, and ask for one of three choices: raise it, stay in range, or skip it. A package that stays in range joins the minor or patch class it then belongs to, and is updated and checked at that size. When the range is pinned (`1.2.3`) or `~` leaves nothing newer in range, say so in the table and leave "stay in range" out of the choices.
 

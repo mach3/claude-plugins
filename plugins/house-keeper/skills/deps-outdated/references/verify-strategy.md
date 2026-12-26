@@ -29,22 +29,30 @@ Notes:
 
 **When the approval arrives, read the status again before anything else.** The user may have worked while the plan waited. When a tracked file is now modified or anything is staged, stop as in the first precondition. When `HEAD` is not the commit the plan was made on, go back to the preconditions and make the plan again. Add new untracked files to the recorded names.
 
-Then run the full suite (lint, typecheck, unit tests, build, and any e2e that can run) once after the plan is approved and before the first batch. When it fails, stop, show the failures, and ask whether to go on. Read the status after it, to know which files the checks write.
+Then run the full suite (lint, typecheck, unit tests, build, and any e2e that can run) once after the plan is approved and before the first batch. When it fails, stop, show the failures, and ask whether to go on. When the user fixes them instead, run the baseline again before the first batch, once they have committed the fix; the plan still holds as long as the manifests and the lockfile are the same. Read the status after the baseline, to know which files the checks write.
 
-From then on, a batch **passes** when it has no failure the baseline did not have. That answers "did this fail before the update?" without taking the update back.
+From then on, a batch **passes** when it has no failure the baseline did not have. That answers "did this fail before the update?" without taking the update back. Once a batch is applied, do not run the baseline again. When a failure of the baseline is gone in a batch that passes, take it off the baseline as you commit the batch or take the checkpoint: from then on it counts as a new one. Do the same when it is gone in the full suite after the last patch or minor batch. When the batch that fixed it is left out later, put it back.
 
-## Waiting for the user during the run
+## Edits the user makes during the run
 
-Before each question you ask after the baseline, save a copy of each file the run has changed, outside the repository. When the user replies, compare the files with those copies, and the status and `HEAD` with what they were: the status alone does not show an edit to a file the run had already changed. Add new untracked files to the recorded names and go on. Any other difference is the user's work, so ask what to do with it first. Do not run the baseline again.
+The user can edit files while a command runs or a question waits, and the status alone does not show an edit to a file the run had already changed. So keep **comparison copies**: copies, outside the repository, of each file the run has changed and each file that holds an edit the user kept. Save them again each time the run itself has changed files (the update and code changes of a batch, a later fix, an undo), and once the user has decided about an edit.
+
+- **Compare** the files with the last copies, and the status and `HEAD` with what they were: before the update of a batch, when the checks end, when the user replies, and right before you commit, take a checkpoint or undo a batch
+- **After an update**, before you save the copies, look at what changed: the update or your own code changes must explain every changed line, in every file but the lockfile. Ask about the rest
+- **A change is the checks' own only when the check is known to write that file** (build output, a report, a snapshot). Take any other change to a tracked file for the user's, during the baseline too, and ask when you are not sure. Add new untracked files to the recorded names
+- **When you find an edit of the user's**, save it as a patch next to the copies, and ask what to do with it before you go on. Never lose it:
+  - With commits off, it can stay in place, and every checkpoint taken from then on holds it
+  - With commits on, files are committed whole. So when the edit is in a file the run changes, in any batch, ask the user to choose: let it go into that batch's commit, or keep it apart. To keep it apart, undo the batch, so that only the edit is left in the file, have them commit or stash it, and apply the batch again
+  - Undoing a batch restores a file that both changed, and then applies the patch, unless the checkpoint's own copy of that file already holds the edit. When the patch does not apply, or the install fails with it, show the user the patch and ask
 
 ## Applying a batch
 
 For each batch, in this order:
 
-1. Update, with the commands below, and make the code changes it needs
+1. Update, with the commands below, and make the code changes it needs. When the update or an install fails, follow "When a batch fails its checks": it can leave the manifest changed and the lockfile not. Never force it through on your own, with `--force`, `--legacy-peer-deps` or the like
 2. Check `pnpm-workspace.yaml` for an exclusion the user did not approve, as the release age policy file says
 3. Compare the versions in the lockfile, and the ranges in the manifests, with the approved plan. When a range resolved to a newer version than approved, write the approved version exactly, install, put the range back, and install again: the lockfile then keeps the approved version. On yarn v1 the last install would move to the newest version again. So before it, also edit `yarn.lock`: take the key `<pkg>@<range>` off the entry that has it, if there is one (delete the entry only when it has no other key, because the other keys are the locks of other packages), and change the key `<pkg>@<version>` to `<pkg>@<range>`. Afterwards, check the version in `node_modules` too: with two entries under one key, yarn installs the newer one and gives no error. When it still differs from the plan, undo the batch and ask the user
-4. Take the list of the batch's files (see "Checkpoints and undoing a batch")
+4. Take the list of the batch's files (see "Checkpoints and undoing a batch"), and save the comparison copies
 5. Run the checks for its class. When one fails, follow "When a batch fails its checks". Read the status after them, to know which files they wrote
 6. Commit it, or take a checkpoint. Only then start the next batch
 
@@ -71,7 +79,7 @@ Two rules come before the classes:
 
 ### Patch (only x.y.Z goes up)
 
-- The risk of a behavior change is close to nothing, so update them together within a workspace
+- The risk of a behavior change is close to nothing, so update them together, in a monorepo across all workspaces
 - Checks: typecheck and unit tests, once for the bundle
 
 ### Minor (x.Y.z goes up)
@@ -95,14 +103,14 @@ Patch and minor batches get lighter checks than majors. So run the full suite on
 When that run fails, stop and ask the user to choose:
 
 - fix it forward, as a batch of its own
-- leave the batch at fault out: go back to the checkpoint before it, and apply the later batches again, each with its checks. With commits on, going back means `git revert` of the commits from the newest down to the faulty one, and then an install from the frozen lockfile; say so when you ask
+- leave the batch at fault out: go back to the checkpoint before it, and apply the later batches again, each with its checks. With commits off, first delete the `complete` file of every later checkpoint, so that none of them is taken for the last one. With commits on, going back means `git revert` of the commits from the newest down to the faulty one, and then an install from the frozen lockfile; say so when you ask
 
 After either choice, repeat the full suite. Start the first major, or finish, only once it passes.
 
 ## Updating a major
 
 1. **Delegate the changelog study to a subagent** (Explore or general-purpose). For example: "Study the breaking changes and migration steps of `<pkg>` from v`<current>` to v`<target>`, and return a bulleted summary of only the items that could affect this project. Also check where the repository uses the package (the main files that import it)." Do not read through release notes in the main context
-2. Judge the impact from the summary, and show the user the code changes you expect before updating
+2. Judge the impact from the summary, and show the user the code changes you expect before updating. Go on without waiting for a reply, unless the update changes how the project itself behaves, its public API or its supported environments, needs another dependency, or makes you rewrite code rather than adjust the calls: then ask first
 3. Update, change the code, run the full suite
 4. When it passes, take a checkpoint or commit, one major at a time
 
@@ -115,11 +123,11 @@ Several uncommitted batches can sit in the same manifest and lockfile. So a batc
 **The checkpoint** is the state after the last batch that passed:
 
 - With commits on, it is `HEAD`, plus copies of any settings file git cannot restore (see the preconditions)
-- With commits off, it is `HEAD` plus copies. After each batch passes, make a new numbered directory under one temporary directory outside the repository, and copy into it every file the run has changed or created so far, with its path, a list of the files the run deleted, and the recorded names of the user's untracked files, and the commit `HEAD` is at. Name the directory in your message when you make it, and in the final report
+- With commits off, it is `HEAD` plus copies. After each batch passes, make a new numbered directory under one temporary directory outside the repository, and copy into it every file the run has changed or created so far and every file that holds an edit the user kept, with its path, a list of the files the run deleted, and the recorded names of the user's untracked files, and the commit `HEAD` is at. Write an empty file named `complete` last: a directory without it was cut off or dropped, and is not a checkpoint. Name the directory in your message when you make it, and in the final report
 
-**After an interrupted run** with commits off, the tree holds its batches, and the next run stops at the first precondition. When the user can name the checkpoint directory of that run, offer to go back to its last checkpoint by the steps below, so that they can commit or stash the batches that passed. Do it only when `HEAD` is still the commit the checkpoint names. You cannot tell the changes of that run from what the user did afterwards, so first list every file that would be overwritten or removed, and wait for the user to confirm.
+**After an interrupted run** with commits off, the tree holds its batches, and the next run stops at the first precondition. When the user can name the checkpoint directory of that run, offer to go back to its last checkpoint (the highest number with a `complete` file) by the steps below, so that they can commit or stash the batches that passed. Do it only when `HEAD` is still the commit the checkpoint names. You cannot tell the changes of that run from what the user did afterwards, so first list every file that would be overwritten or removed, and wait for the user to confirm. When no directory has a `complete` file, there is no checkpoint to go back to: say so, and leave the changes in the tree to the user.
 
-**To undo a batch**, bring every file that differs now, and every file in the checkpoint, back to its state at the checkpoint. Leave out a file whose change came from neither the run nor its checks: it is the user's, so ask about it instead of restoring it.
+**To undo a batch**, bring every file that differs now, and every file in the checkpoint, back to its state at the checkpoint. Leave out a file whose change came from neither the run nor its checks: it is the user's, so ask about it instead of restoring it. For a file that both the batch and the user changed, see "Edits the user makes during the run".
 
 1. The checkpoint holds a copy: copy it back
 2. The checkpoint lists it as deleted: remove it
@@ -130,16 +138,18 @@ Then install from the frozen lockfile, so that `node_modules` matches it: `pnpm 
 
 ## When a batch fails its checks
 
-1. Compare with the baseline to confirm that the update caused the failure
+1. Compare with the baseline to confirm that the update caused the failure. When the update or an install itself failed, look at what it has already changed, save the comparison copies, and read the error:
+   - The package caused it (a peer dependency conflict, a failing install script): go on with item 2
+   - It has nothing to do with the package (no network): tell the user what the batch has already changed, and ask whether to try again or to undo it. After undoing it, stop, and report this batch and the remaining ones as not done
 2. If it did, estimate the cost of the fix and ask the user: fix it now, or skip this package?
-3. Undo only after the user chooses to skip. Undo the batch, then apply it again without that package, with its checks, when it held others. Record "skipped", with the reason, in the final report
+3. When the update is the cause, undo only after the user chooses to skip. Undo the batch, then apply it again without that package, with its checks, when it held others. Record "skipped", with the reason, in the final report
 4. Do not go on to the next update while the cause is unknown
 
 ## Commits
 
 These skills have no commit procedure of their own. They commit only when the user asks for it.
 
-1. **The approval gate offers it.** Show the batches as a table with `#`, type, target (packages and files) and a proposed commit message. One row is one batch by the rules above: the patch bundle, the tooling minor bundle, one runtime minor, or one major, where packages that must move together count as one. In an audit, each override added or removed is also a row, and so are, together, the audit exclusions to add and the obsolete ones to remove. An exclusion that goes because its vulnerability is now fixed belongs to the row of that fix. Then say in the text that you will commit each batch if the user asks for it, that a plain "go ahead" leaves everything uncommitted, and that uncommitted batches cannot be split into commits later, because they all rewrite the same manifest and lockfile
+1. **The approval gate offers it.** Show the batches as a table with `#`, type, target (packages and files) and a proposed commit message. One row is one batch by the rules above: the patch bundle, the tooling minor bundle, one runtime minor, or one major, where packages that must move together count as one. In an audit, each override added, raised or removed is also a row, and so are, together, the audit exclusions to add and the obsolete ones to remove. An exclusion that goes because its vulnerability is now fixed belongs to the row of that fix. Then say in the text that you will commit each batch if the user asks for it, that a plain "go ahead" leaves everything uncommitted, and that uncommitted batches cannot be split into commits later, because they all rewrite the same manifest and lockfile
 2. **Only an explicit request turns commits on**, in reply to the gate or earlier in the conversation. When it came earlier, the gate says that commits are on. With commits on, approving the plan also approves the messages in the table
 3. **Commit each batch as soon as it passes, before starting the next one.** Follow the user's or the project's commit rules, and their commit skill when there is one: for example, stage the files of the batch by name and call `/flow:commit --pre-approved <message>`. Without any, run `git add -- <files>` and then `git commit -m "<message>"`, as separate calls. Never add files that are not part of the batch
 4. **Confirm that the commit succeeded before the next batch.** When it fails, is held back, or a commit hook changes files, stop: keep the files, report the state of the index, and do not start the next batch. Its changes would mix into the same files
