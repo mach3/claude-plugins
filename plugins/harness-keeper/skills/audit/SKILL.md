@@ -1,12 +1,12 @@
 ---
 name: audit
-description: Run all of harness-keeper's checks on the project's Claude Code harness in one pass (lint's deterministic checks and inspect's judged ones), write one report with the findings grouped by the fix they share, and, after one approval of every draft shown in full, file each group as a GitHub issue, or write the drafts as Markdown when the project is not on GitHub. Findings an open issue already carries are not filed again. Use when the user says "/harness-keeper:audit", "audit the harness", "check everything in .claude and file issues" or "run all the harness checks"; do not use to apply the fixes, or for lint or inspect alone.
+description: Run all of harness-keeper's checks on the project's Claude Code harness in one pass (lint's deterministic checks and inspect's judged ones), write one report with the findings grouped by the fix they share, and, after one approval of every draft shown in full, file each group as a GitHub issue, or write the drafts as Markdown when the project is not on GitHub. The same question offers to fix the findings now with apply instead. Findings an open issue already carries are not filed again. Use when the user says "/harness-keeper:audit", "audit the harness", "check everything in .claude and file issues" or "run all the harness checks"; do not use to apply the fixes, or for lint or inspect alone.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/inspection.py:*), Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/audit.py:*), Read, Write
 ---
 
 # Audit
 
-Run inspect's units, merge them with lint's findings, group the findings, write one report and the issue drafts, then ask once whether to file them. This skill changes nothing in the harness: the judges can only read, and the only files you write are the reply files and `groups.json` under the run directory. `ablate` (removing rules to measure what they did) and `probe` are not available in this version.
+Run inspect's units, merge them with lint's findings, group the findings, write one report and the issue drafts, then ask once whether to file them or fix the findings now with `/harness-keeper:apply`. This skill changes nothing in the harness: the judges can only read, and the only files you write are the reply files and `groups.json` under the run directory. `ablate` (removing rules to measure what they did) and `probe` are not available in this version.
 
 Run each `python3` command in this skill exactly as written, as a Bash call of its own, with no variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a permission prompt in later turns.
 
@@ -75,11 +75,20 @@ Read the Markdown report at the `markdown` path. Report, in this order:
 
 Then, by `mode`. To show the drafts, read each draft's `md` file and show its whole text as it is, one after another; never shorten or paraphrase it.
 
-- **`github`**: name the target repository and its visibility from `target`; a `public` repository makes every filed issue public. Show the drafts. Under each, list its `similar` issues: open issues holding a finding of the same check on the same files, which may already cover it. Then ask one question: file all these drafts as issues, or file nothing.
-- **`files`**: say that the project is not on GitHub (`reason`). Show the drafts, each with its `md` path. Ask nothing.
-- **`disabled`**: say that nothing can be filed and why (`reason`). Ask nothing.
+- **`github`**: name the target repository and its visibility from `target`; a `public` repository makes every filed issue public. Show the drafts. Under each, list its `similar` issues: open issues holding a finding of the same check on the same files, which may already cover it. Then ask the question below.
+- **`files`**: say that the project is not on GitHub (`reason`). Show the drafts, each with its `md` path.
+- **`disabled`**: say that nothing can be filed and why (`reason`).
 
-When there are no drafts, say so and ask nothing.
+When there are no drafts, say so.
+
+Then, when the report shows at least one defect (a value in `counts` is above 0), ask one question, in every mode:
+
+- `github` with drafts: file all these drafts as issues, fix the findings now with `/harness-keeper:apply`, or do nothing.
+- Any other case: fix the findings now with `/harness-keeper:apply`, or do nothing.
+
+Without a defect, ask nothing.
+
+When the user chooses to fix now, file nothing: invoke `/harness-keeper:apply` with the report's `json` path as its argument and follow it completely. It shows its own plan and asks before it edits; this answer does not approve any edit.
 
 ## 7. File
 
@@ -93,4 +102,4 @@ Report each issue's `html_url` from the reply. Stop at the first failure: report
 
 Do not edit a draft or a payload. When the user asks for a change (other groups, other titles), rewrite `groups.json` to match and run step 5 again; it writes a new report and new drafts. Then show them again and ask again.
 
-Do not fix anything in the harness, and do not propose edits beyond each finding's suggestion. Fixing is the user's decision.
+Audit itself fixes nothing in the harness, and proposes no edits beyond each finding's suggestion. Fixing is the user's decision, and `/harness-keeper:apply` does it.

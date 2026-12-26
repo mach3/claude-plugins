@@ -35,6 +35,11 @@ ACTIONS = {
     "C13": "merge",
 }
 
+# Checks whose quote is only a path with list positions: when an entry is removed, the next one
+# takes over its quote, and with it its finding ID.
+POSITION_CHECKS = ("S2", "P6")
+POSITION = re.compile(r"\[\d+\]")
+
 
 class Skip(Exception):
     """Raised by a check that cannot run; the message is its coverage reason."""
@@ -51,6 +56,22 @@ def git(root, *args):
                               env=report.git_env())
     except OSError:
         return None
+
+
+def ls_files(root, *args):
+    """Raises OSError when git fails."""
+    result = git(root, "ls-files", "-z", *args)
+    if result is None or result.returncode != 0:
+        raise OSError("git ls-files failed in %s" % root)
+    return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
+
+
+def is_utf8(name):
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def inside(path, root):
@@ -71,6 +92,10 @@ def join_path(path, key):
     if isinstance(key, int):
         return "%s[%d]" % (path, key)
     return "%s.%s" % (path, key) if path else key
+
+
+def without_positions(quote):
+    return POSITION.sub("[]", quote)
 
 
 def finding(check, severity, title, locations, evidence, detail):
@@ -260,12 +285,9 @@ class Harness:
     def exists(self, rel):
         return os.path.exists(self.abs(rel))
 
-    def _candidates(self):
+    def candidates(self):
         if self.in_git:
-            result = git(self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-            if result is None or result.returncode != 0:
-                raise OSError("git ls-files failed in %s" % self.root)
-            names = [os.fsdecode(n) for n in result.stdout.split(b"\0") if n]
+            names = ls_files(self.root, "--cached", "--others", "--exclude-standard")
         else:
             names = [n for n in os.listdir(self.root) if os.path.isfile(os.path.join(self.root, n))]
             names += self._walk(".claude")
@@ -281,9 +303,7 @@ class Harness:
         return out
 
     def _accept(self, rel):
-        try:
-            rel.encode("utf-8")
-        except UnicodeEncodeError:
+        if not is_utf8(rel):
             self.skipped.append({"path": rel.encode("utf-8", "backslashreplace").decode("utf-8"),
                                  "reason": "the name cannot be written as UTF-8"})
             return False
@@ -295,7 +315,7 @@ class Harness:
             return False
         return os.path.isfile(self.abs(rel))
 
-    def _add(self, rel):
+    def add(self, rel):
         if rel in self._seen:
             return
         self._seen.add(rel)
@@ -321,9 +341,9 @@ class Harness:
             self.markdown[rel] = Markdown(text)
 
     def _discover(self):
-        for rel in sorted(set(self._candidates())):
+        for rel in sorted(set(self.candidates())):
             if is_harness(rel, self.in_git) and self._accept(rel):
-                self._add(rel)
+                self.add(rel)
         queue = [rel for rel in self.files if rel.split("/")[-1] in MEMORY_NAMES]
         self.import_files.update(queue)
         for _ in range(IMPORT_HOPS):
@@ -332,7 +352,7 @@ class Harness:
                 for _, _, target, _ in self.import_targets(rel):
                     if target and target not in self.import_files and self.exists(target) \
                             and self._accept(target):
-                        self._add(target)
+                        self.add(target)
                         self.import_files.add(target)
                         found.append(target)
             queue = found

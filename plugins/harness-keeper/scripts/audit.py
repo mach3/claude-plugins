@@ -59,7 +59,7 @@ class GhError(Exception):
     pass
 
 
-def _gh(*args):
+def gh(*args):
     env = dict(os.environ, GH_HOST="github.com", GH_PROMPT_DISABLED="1")
     try:
         result = subprocess.run(["gh", *args], capture_output=True, env=env)
@@ -101,8 +101,8 @@ def origin_repo(root, in_git):
 def open_issues(repo):
     """Only trusted authors count: anyone else could paste a block to hide findings."""
     try:
-        pages = json_values(_gh("api", "--paginate",
-                                "repos/%s/issues?state=open&per_page=100" % repo))
+        pages = json_values(gh("api", "--paginate",
+                               "repos/%s/issues?state=open&per_page=100" % repo))
     except ValueError:
         raise GhError("gh api printed output that is not JSON")
     issues = []
@@ -118,10 +118,6 @@ def open_issues(repo):
     return issues
 
 
-def _files(f):
-    return tuple(sorted({report.normalize_file(loc["file"]) for loc in f["locations"]}))
-
-
 def block_findings(text):
     data = json.loads(text)
     items = data.get("findings") if isinstance(data, dict) else None
@@ -134,26 +130,32 @@ def block_findings(text):
                     for loc in f["locations"])]
 
 
+def last_block(body):
+    """The JSON text of the body's findings block, or None. Only the last block counts: audit
+    puts its block at the end, and an earlier one may be a finding's quote of a harness file
+    that holds such a block."""
+    blocks = BLOCK.findall(body)
+    return blocks[-1] if blocks else None
+
+
 def lookup(findings, issues):
     by_id, by_place, unreadable = {}, {}, set()
     for number, body in issues:
-        # Only the last block counts: audit puts its block at the end, and an earlier one may
-        # be a finding's quote of a harness file that holds such a block.
-        blocks = BLOCK.findall(body)
-        if not blocks:
+        block = last_block(body)
+        if block is None:
             continue
         try:
-            items = block_findings(blocks[-1])
+            items = block_findings(block)
         except ValueError:
             unreadable.add(number)
             continue
         for item in items:
             by_id.setdefault(item["id"], set()).add(number)
-            by_place.setdefault((item["check"], _files(item)), set()).add(number)
+            by_place.setdefault((item["check"], report.finding_files(item)), set()).add(number)
     carried = {f["id"]: sorted(by_id[f["id"]]) for f in findings if f["id"] in by_id}
     similar = {}
     for f in findings:
-        numbers = by_place.get((f["check"], _files(f)), set())
+        numbers = by_place.get((f["check"], report.finding_files(f)), set())
         if f["id"] not in carried and numbers:
             similar[f["id"]] = sorted(numbers)
     return carried, similar, sorted(unreadable)
@@ -162,7 +164,7 @@ def lookup(findings, issues):
 def fileable(findings, carried, tracked, in_git):
     out = []
     for f in report.shown_defects(findings):
-        files = set(_files(f))
+        files = set(report.finding_files(f))
         if f["id"] in carried:
             continue
         if (in_git and not files <= tracked) or (not in_git and files & set(LOCAL_FILES)):
@@ -185,7 +187,7 @@ def merge(run):
     target, issues = None, []
     if mode == "github":
         try:
-            visibility = _gh("api", "repos/%s" % repo, "--jq", ".visibility").strip()
+            visibility = gh("api", "repos/%s" % repo, "--jq", ".visibility").strip()
             issues = open_issues(repo)
             target = {"repo": repo, "visibility": visibility}
         except GhError as e:
@@ -210,10 +212,8 @@ def merge(run):
             "target": target}
 
 
-def _one_line(value):
-    if not isinstance(value, str):
-        return ""
-    return " ".join(report.redact(value).split())[:report.GROUP_TITLE_MAX].strip()
+def _group_title(value):
+    return report.one_line(value)[:report.GROUP_TITLE_MAX].strip()
 
 
 def repair(raw, fileable_titles):
@@ -242,7 +242,7 @@ def repair(raw, fileable_titles):
         if not kept:
             repairs.append("%s: no finding to file, dropped" % where)
             continue
-        title = _one_line(g.get("title"))
+        title = _group_title(g.get("title"))
         if not title:
             repairs.append("%s: no title given, the first finding's title is used" % where)
         elif title != g.get("title"):
@@ -252,13 +252,13 @@ def repair(raw, fileable_titles):
         if not report.is_text(reason):
             repairs.append("%s: no reason given" % where)
             reason = NOT_GROUPED
-        groups.append({"title": title or _one_line(fileable_titles[kept[0]]), "reason": reason,
+        groups.append({"title": title or _group_title(fileable_titles[kept[0]]), "reason": reason,
                        "findings": kept})
     for fid, title in fileable_titles.items():
         if fid not in held:
             if items:
                 repairs.append("%s was in no group: it got a group of its own" % fid)
-            groups.append({"title": _one_line(title), "reason": NOT_GROUPED,
+            groups.append({"title": _group_title(title), "reason": NOT_GROUPED,
                            "findings": [fid]})
     return groups, repairs
 

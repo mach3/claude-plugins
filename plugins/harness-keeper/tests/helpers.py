@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +44,29 @@ def run_json(test, path, *args, cwd=None, env=None):
     result = run(path, *args, cwd=cwd, env=env)
     test.assertEqual(result.returncode, 0, result.stderr)
     return json.loads(result.stdout) if result.stdout else None
+
+
+def fake_bin(directory, gh=None):
+    """A PATH directory holding only git and, when its source is given, a fake gh."""
+    os.makedirs(directory)
+    os.symlink(shutil.which("git"), os.path.join(directory, "git"))
+    if gh:
+        path = os.path.join(directory, "gh")
+        write(path, gh)
+        os.chmod(path, 0o755)
+    return directory
+
+
+def snapshot(root, skip=(".git",)):
+    """{path: digest} of every file under root, outside directories named in skip."""
+    out = {}
+    for base, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in skip]
+        for name in files:
+            path = os.path.join(base, name)
+            with open(path, "rb") as f:
+                out[path] = hashlib.sha256(f.read()).hexdigest()
+    return out
 
 
 LINT = script("scripts", "lint.py")
