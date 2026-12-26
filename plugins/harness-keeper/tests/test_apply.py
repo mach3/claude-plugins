@@ -217,6 +217,22 @@ class SourceTest(unittest.TestCase):
                 self.assertEqual(out["counts"]["invalid"], 1)
                 self.assertNotIn(SECRET, json.dumps(out) + self.a.raw_run())
 
+    def test_the_reason_of_an_invalid_finding_leaves_out_what_may_be_a_secret(self):
+        m3 = lint_finding("M3", ".mcp.json", "mcpServers.db.env.DB_PASSWORD")
+        c1 = dict(self.f, severity="oops; findings[0]: %s" % SECRET)
+        path = dict(m3, locations=[dict(m3["locations"][0], file="../%s" % SECRET)])
+        cases = {"severity": ([dict(m3, severity=SECRET)], "findings[0].severity"),
+                 "file": ([path], "findings[0].locations[0].file"),
+                 "beside an M3 finding": ([c1, m3], "findings[0].severity")}
+        for name, (findings, place) in cases.items():
+            with self.subTest(name=name):
+                out = self.a.prepare_findings(*findings)
+                record, = [r for r in self.a.state["records"] if r["status"] == "invalid"]
+                self.assertTrue(record["reason"].startswith(place + ": "), record["reason"])
+                self.assertNotIn(SECRET, json.dumps(out) + self.a.raw_run())
+        self.a.prepare_findings(dict(self.f, severity="oops"))
+        self.assertIn("'oops' is not one of", self.a.state["records"][0]["reason"])
+
     def test_an_issue_does_not_take_over_an_entry_it_leaves_out(self):
         rel, rules = ".claude/settings.json", ["Read(/Users/ann/a/x)", "Read(/Users/ann/b/x)"]
         self.a.p.write(rel, settings(permissions={"allow": rules}))

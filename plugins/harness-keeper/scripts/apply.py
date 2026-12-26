@@ -319,6 +319,12 @@ def _moved(shown, known, fresh):
     return out
 
 
+def _without_values(problems):
+    """A problem reads "place: what is wrong", and what is wrong can quote the finding."""
+    places = dict.fromkeys(p.split(": ", 1)[0] for p in problems)
+    return "%s: not valid (the value is left out, as it may be a secret)" % ", ".join(places)
+
+
 def classify(raw_findings, harness, fresh, coverage, guarded, complete):
     """One record per finding that is shown or cannot be used. finding is set only when it can be
     applied, and gone holds the locations whose quote is no longer there. inspect's own words
@@ -328,24 +334,26 @@ def classify(raw_findings, harness, fresh, coverage, guarded, complete):
     when it may be an M3 finding itself. complete says that raw_findings has all lint found, as
     a report does and an issue may not."""
     files = inspection.Files(harness.root, harness.in_git, harness.files)
-    records, valid = [], {}
+    records, valid, invalid = [], {}, []
     for i, raw in enumerate(raw_findings):
         where = "findings[%d]" % i
         problems = _untrusted(raw, where, harness, files)
         if not problems:
             valid.setdefault(raw["id"], report.redact_finding(copy.deepcopy(raw)))
             continue
+        invalid.append((where, raw, problems))
+    held = {rel: HELD_SECRET for f in valid.values() if f["check"] == "M3"
+            for rel in report.finding_files(f)}
+    for where, raw, problems in invalid:
         fid = raw.get("id") if isinstance(raw, dict) else None
         known = isinstance(fid, str) and audit.FINDING_ID.match(fid)
         check = raw.get("check") if isinstance(raw, dict) else None
         may_be_secret = check not in list(LINT_CHECKS - {"M3"}) + list(inspection.SEVERITY)
+        private = may_be_secret or bool(held or guarded)
         records.append({"id": fid if known else where, "check": None, "source": None, "files": [],
-                        "title": None, "status": "invalid", "reason": "; ".join(problems),
-                        "finding": None, "gone": [], "private": may_be_secret})
-    held = {rel: HELD_SECRET for f in valid.values() if f["check"] == "M3"
-            for rel in report.finding_files(f)}
-    for r in records:
-        r["private"] = r["private"] or bool(held or guarded)
+                        "title": None, "status": "invalid",
+                        "reason": _without_values(problems) if private else "; ".join(problems),
+                        "finding": None, "gone": [], "private": private})
     shown = report.shown(list(valid.values()))
     fresh_by_id, moved = {f["id"]: f for f in fresh}, _moved(shown, valid, fresh)
     if complete:
