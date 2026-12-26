@@ -44,8 +44,8 @@ Resolve three inputs. A calling skill passes them explicitly; otherwise derive t
   branch), the changed `files` with their changed lines in `hunks`, `untracked`, and `kinds`. When it
   exits non-zero, or its `warnings` list is not empty, ask the user for the base and run it again
   with `--base`. State the chosen base.
-- **Intent** — the implementation plan with its issue's completion criteria, or the request the change
-  answers. Without a plan, review
+- **Intent** — the implementation plan and its issue's completion criteria, or the one of them that
+  exists; without either, the request the change answers. Without a plan or criteria, review
   against the evident intent of the change and the user's request, and treat any fix that would
   change intended behavior as out of scope.
 - **Excluded changes** — paths or hunks between the base and the working tree that the task does not
@@ -302,7 +302,8 @@ example `A=[comment] D=[comment]; step 6 needs code`.
   bugs with how each was resolved;
 - test optimization result: skipped with its reason, or tests added, corrected, removed, and rewritten;
   off-list tests flagged for the user to decide; required cases left without a test, each with its
-  reason; critical gaps left over the caps;
+  reason; cases left out because only a live run or reading can check them; critical gaps left over
+  the caps;
 - principles review result: skipped with its reason, or the principles checked, findings applied,
   and findings retained with the principle and reason;
 - defect review result: skipped with its reason, or the `/code-review` findings fixed, whether the

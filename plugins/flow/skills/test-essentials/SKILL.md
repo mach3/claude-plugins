@@ -18,7 +18,8 @@ permission prompt.
 ## Boundaries
 
 - Edit only test files and test fixtures. Never change the code under test. When a real bug
-  in the code under test shows up, report it and go on with the other items.
+  in the code under test shows up, report it and go on: the case it breaks still gets its test, left
+  failing, with the one exception step 5 names.
 - Add tests only from the critical list (step 2), within its caps; required cases have none. Do not
   add tests "while here".
 - Delete or rewrite only tests the task added (new test files, or test cases inside task-owned
@@ -37,7 +38,8 @@ Resolve the inputs. A caller may pass them; otherwise derive them.
   default branch), the changed `files` with their changed lines in `hunks`, and `untracked`. When it
   exits non-zero, or its `warnings` list is not empty, ask the user for the base and run it again
   with `--base`.
-- **Intent** — the plan, completion criteria, or request the change answers. Without one, use the
+- **Intent** — the plan and its issue's completion criteria, which stand outside the plan block, or
+  the one of them that exists; without either, the request the change answers. Without any, use the
   evident intent of the diff and say so in the report.
 - **Target** — the task-owned changed source files from scope.py's `files` and `untracked`, leaving
   out changes the task does not own (paths or hunks a caller excluded, and the user's pre-existing
@@ -47,7 +49,7 @@ Resolve the inputs. A caller may pass them; otherwise derive them.
   configs, narrowed to the related files.
 - **Comment-replacing tests** (optional, from a caller) — task-added tests that
   `/flow:comment-optimize` wrote to replace a comment stating a behavior. They guard behavior the code already had, which the
-  intent rarely names, so rule 5 does not apply to them. Rules 1–4 still do.
+  intent rarely names, so flag rule 5 does not apply to them. Removal rules 1–4 still do.
 
 Skip the skill, and say why, when the changes contain neither code a test can exercise nor tests the
 task added or changed, or when the project has no command that runs tests.
@@ -177,9 +179,10 @@ the one meant for the case. Check also that each case left out in step 1 is one 
   that already cover the code, following their style and helpers. Adding a row to the table of a
   pre-existing test counts as adding; the rest of that test stays as it is. Assert the observable
   result the behavior names; do not mock the unit under test.
-- **Remove** — Delete, merge, or rewrite each confirmed task-added test. Before deleting a duplicate,
-  confirm the test it duplicates stays and asserts the same result. Do not touch tests flagged
-  only by rule 5.
+- **Remove** — After the corrections and additions, judge each removal again, and check whether a
+  corrected or added test now duplicates a task-added one; the other one is then the one to remove.
+  Delete, merge, or rewrite each task-added test these checks confirm. Before deleting a duplicate, confirm the test it duplicates stays, still supplies
+  an input of the same class and asserts the same result. Do not touch tests flagged only by rule 5.
 
 ## 5. Run and report
 
@@ -187,7 +190,9 @@ Run the related unit tests once, and the related E2E tests when any were added o
 an E2E run, check whether the dev server port is already in use (`lsof -i :<port>`) and reuse that
 server rather than starting another; stop any server you start. If a new or corrected test fails on the real
 code, fix the test's input or assertion; if the code is wrong, leave the failing test in
-place and report it with the bug. Do not start another analysis.
+place and report it with the bug. Only when the bug keeps the test from running at all, such as a module
+that fails to load, undo what this run added for the case, putting a corrected test back as it was, and
+report the case as left without one. Do not start another analysis.
 
 Report:
 
@@ -195,11 +200,12 @@ Report:
 - tests added, each with the behavior and critical rule it covers;
 - tests corrected, each with `file:line` and the case it now covers;
 - required cases left without a test, each with its reason: the project's test setup cannot produce the
-  input, or a bug in the code kept its test from being written;
+  input, or a bug in the code keeps any test of the case from running;
 - cases left out because only a live run or reading can check them;
 - tests removed, merged, or rewritten, each with its removal rule and `file:line`;
 - off-list tests (rule 5) for the user to decide, each with `file:line` and what it asserts;
-- critical gaps left over the caps, and non-critical gaps, one line each;
+- critical gaps left over the caps or, for a line that is not required, left without a test by a bug as
+  above, and non-critical gaps, one line each;
 - the test commands run and their results;
 - any real bug found in the code under test;
 - confirmation that nothing was committed or staged.

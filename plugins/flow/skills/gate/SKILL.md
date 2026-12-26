@@ -158,9 +158,9 @@ The body check covers the closing keywords and `Refs #N` against `closingIssuesR
 closing issue the body calls `Refs #N`, or a `Closes #N` that GitHub does not list, is inaccurate),
 `Breaking Changes`, `Verification`, `Review Points`, and `Open Items`. In the last two, check only
 what an item claims about the code: a judgment such as "this order is fragile" or an open question is
-neither accurate nor inaccurate. Records of live checks are not part of the
-body check: what a live check observed cannot be seen in the code, so a record is never
-`inaccurate`.
+neither accurate nor inaccurate. Records of live checks, and bullets that say how a
+case only a live run or reading can check was checked, are not part of the body check: what a live
+check observed cannot be seen in the code, so neither is ever `inaccurate`.
 
 Verify every `not met`, `violated`, out-of-scope, and `inaccurate` item yourself against the cited
 evidence before using it. Drop items whose evidence does not hold. Find each record the subagent
@@ -232,7 +232,9 @@ and `/flow:revise` updates them; they follow this section.
   - tests flagged for the user to decide, such as candidate removals;
   - critical test gaps left, and behaviors a `/flow:polish` fix added without a test;
   - skipped checks, with their residual risk. A completion criterion with no live check is not one of
-    them: it stays in the verification section only;
+    them: it stays in the verification section only. Neither is a case that `/flow:test-essentials`
+    left out because only a live run or reading can check it: a plain bullet in the verification
+    section says how it was checked or that it was not, unless a criterion's entry there already does;
   - limits the agent accepted that neither the user, the issue nor its plan decided;
   - a **pending decision**: one the user has made that needs a change to the code or tests not made
     yet. Its text records the decision and that the change is pending.

@@ -71,7 +71,7 @@ Drafts a pull request from the branch's commits, its diff, the linked issue and 
 
 #### `/flow:revise`
 
-Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say, or when that `/flow:polish` run leaves fixes no review has seen, findings that need a decision or untested behaviors. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. It never replies to or resolves a thread.
+Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say, or when that `/flow:polish` run leaves fixes no review has seen, findings that need a decision, untested behaviors or cases only a live run or reading can check. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. It never replies to or resolves a thread.
 
 #### `/flow:gate`
 
