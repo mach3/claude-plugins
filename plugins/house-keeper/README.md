@@ -1,0 +1,46 @@
+# house-keeper
+
+Skills for the periodic upkeep of a project: work that comes around on its own, not tied to a code change.
+
+## Install
+
+```sh
+claude plugin marketplace add mach3/claude-plugins
+claude plugin install house-keeper@mach3
+```
+
+Requires `git` and the project's own package manager. `npm` is also used to look up when a version was published. It depends on no other plugin.
+
+## Skills
+
+| | pnpm | npm | yarn v1 | yarn 2 or later |
+|---|---|---|---|---|
+| `/house-keeper:deps-audit` | yes | yes | yes, without judging old `resolutions` | yes, without judging old `resolutions` |
+| `/house-keeper:deps-outdated` | yes | yes | yes | no |
+
+Both skills work the same way:
+
+- They start only from a clean git tree. With uncommitted changes to tracked files, they stop and ask you to commit or stash first, so that undoing a batch never touches your work
+- They show the whole plan and wait for your approval before they change any tracked file. Two things happen before that: when `node_modules` is missing or stale, they install from the lockfile, and deps-audit tries removing old overrides and audit exclusions, one at a time and then together, undoing each trial at once
+- They check each batch with the project's own typecheck, lint, tests and build, against a baseline taken before the first batch. When a batch fails, they ask whether to fix it or skip the package, and skipping undoes only that batch
+- They respect a release age policy (install only versions that have been public for some time), pnpm's default one included
+
+### `/house-keeper:deps-outdated`
+
+Updates outdated dependencies in batches sized by risk: patches together, minor updates of tooling together, minor updates of runtime packages one at a time, and majors one at a time with the full suite. Packages that must move together, such as `react` and `react-dom`, count as one. For each major you choose to raise it, stay within the current range, or skip it. A subagent studies a major's changelog before it is raised.
+
+### `/house-keeper:deps-audit`
+
+Resolves what `pnpm audit`, `npm audit` or `yarn audit` reports. It first checks which overrides and audit exclusions from earlier runs are no longer needed. Then it classifies each vulnerability by severity and by whether your code reaches the vulnerable feature, and fixes it by the mildest route that works: an update in range, a newer direct dependency, and only for a serious and reachable vulnerability an override. What it does not fix, it reports with the reason.
+
+It never runs `pnpm audit --fix` or `npm audit fix`, which change more than the items you approved.
+
+### Commits
+
+The skills commit only when you ask for it, in your request or when you approve the plan. Then each batch becomes one commit, made by your own commit rules or commit skill, such as `/flow:commit` from the [flow](../flow) plugin, or with plain `git commit` when you have none.
+
+Otherwise all batches stay uncommitted. They cannot be split into commits afterwards, because they all rewrite the same `package.json` and lockfile.
+
+## License
+
+MIT
