@@ -9,6 +9,7 @@ from helpers import PLUGIN_ROOT, script
 
 HOOK = script("hooks", "allow_scripts.py")
 REPORT = script("scripts", "report.py")
+APPLY = script("scripts", "apply.py")
 
 
 def decide(command, root=PLUGIN_ROOT, tool="Bash"):
@@ -31,6 +32,9 @@ class AllowScriptsTest(unittest.TestCase):
             "python3 %s latest --producer audit" % REPORT,
             "python3 %s write /tmp/draft.json" % REPORT,
             "python3 %s write '/tmp/a dir/draft.json'" % REPORT,
+            "python3 %s prepare /tmp/scratch 83" % APPLY,
+            "python3 %s prepare /tmp/scratch .claude/harness-keeper/reports/x.json" % APPLY,
+            "python3 %s prepare /tmp/scratch https://github.com/a/b/issues/83" % APPLY,
         ]:
             with self.subTest(command=command):
                 self.assertEqual(decide(command), "allow")
