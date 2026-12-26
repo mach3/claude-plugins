@@ -1,6 +1,6 @@
 ---
 name: gate
-description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, FIX FIRST, or BLOCKED with the next action for each must and want item. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:pr or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
+description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, FIX FIRST, or BLOCKED with the next action for each must and want item. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:review or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
 ---
 

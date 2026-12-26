@@ -18,7 +18,8 @@ permission prompt.
 - Read-only. Never change a file in the repository, a branch, an issue or a pull request. Write
   only to the session's scratchpad.
 - Never run the next skill, and never push, commit or merge.
-- Do not judge an open pull request. `/flow:gate` does that.
+- Do not judge an open pull request. `/flow:gate` does that. Only look whether a review of it is
+  recorded (step 3).
 
 ## 1. Resolve the repository and the issue
 
@@ -50,8 +51,8 @@ report when `curl` or the script fails; the script's message says why (an API er
 In the user's language, report:
 
 - the stage;
-- the next step: the `command` of a `skill` step as it is, or the `action` of a `manual` step in
-  words:
+- the next step: at `pr_open`, the one [Open pull request](#open-pull-request) gives; otherwise the
+  `command` of a `skill` step as it is, or the `action` of a `manual` step in words:
   - `switch_branch` — switch to a branch, or finish the rebase or bisect in progress
   - `push` — push the branch
   - `sync` — fetch, then bring the branch level with its origin copy
@@ -66,6 +67,24 @@ Add these where they apply:
   `/flow:next <number>`.
 - `uncommitted`: untracked files count as changes too. `/flow:build` already ran `/flow:polish`;
   for work done by hand, run `/flow:polish` before committing.
-- `pr_open`: `/flow:gate` judges the pull request and names the next step for each must and want
-  item; the user merges once it says READY, or once every want item of a FIX FIRST is handled
-  (running `/flow:gate` again after a push or a body edit).
+- `pr_open` with `/flow:gate` as the next step: it judges the pull request and names the next step
+  for each must and want item; the user merges once it says READY, or once every want item of a FIX
+  FIRST is handled (running `/flow:gate` again after a push or a body edit).
+
+### Open pull request
+
+At `pr_open`, follow the `## Review record` section of `${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md`,
+with the number in `facts.pr`. Take the first that applies:
+
+1. The pull request's author is not the login `gh api user -q .login` prints → no record is kept on it,
+   so do not look for one. When this conversation holds a `/flow:review` report on it, say that the
+   review is done and name no next step, as `/flow:review` does; otherwise name `/flow:review <number>`.
+   When the call fails, say so and go on with 2.
+2. This conversation holds a `/flow:review` report on it with a finding to handle that is not handled
+   yet, as that section defines both → `/flow:revise`, whether or not there is a record.
+3. Otherwise → look for a record, and take the step **Next step from the record** gives there:
+   - with a record, name the commit the newest one reviewed, and any unit that did not run according to
+     it or to a later report in this conversation;
+   - with none, say that no review is recorded, not that none ran, and that `/flow:gate` is the next
+     step when a review was done without a record;
+   - when the lookup failed, say that instead of that none is recorded.

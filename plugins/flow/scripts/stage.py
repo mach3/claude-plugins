@@ -241,7 +241,7 @@ class Evaluation:
             return problem.stage, manual(problem.action)
         if self.facts["pr"] is None or self.facts["pr"]["state"] != "open":
             return "no_pr", skill("/flow:pr")
-        return "pr_open", skill("/flow:gate")
+        return "pr_open", skill("/flow:review %d" % self.facts["pr"]["number"])
 
     def missing(self, skill_name):
         rows = REQUIREMENTS[skill_name]

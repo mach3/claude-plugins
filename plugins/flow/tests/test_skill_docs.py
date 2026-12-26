@@ -81,6 +81,16 @@ class SkillDocsTest(unittest.TestCase):
                     self.assertIn("`%s` section of `${CLAUDE_PLUGIN_ROOT}/skills/gate/SKILL.md`" % heading,
                                   text)
 
+    def test_review_record_that_revise_and_next_follow_exists(self):
+        review = read(os.path.join(SKILLS, "review", "SKILL.md"))
+        self.assertIn("\n## Review record\n", review)
+        self.assertIn("\n<!-- flow:review ", review.split("\n## Review record\n", 1)[1])
+        for skill in ("revise", "next"):
+            text = " ".join(read(os.path.join(SKILLS, skill, "SKILL.md")).split())
+            with self.subTest(skill=skill):
+                self.assertIn("`## Review record` section of `${CLAUDE_PLUGIN_ROOT}/skills/review/SKILL.md`",
+                              text)
+
     def test_criteria_that_review_applies_exist_in_test_essentials(self):
         essentials = read(os.path.join(SKILLS, "test-essentials", "SKILL.md"))
         criteria = essentials.split("\n## 2. Criteria\n", 1)[1].split("\n## ", 1)[0]
