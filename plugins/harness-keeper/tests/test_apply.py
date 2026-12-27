@@ -13,6 +13,7 @@ import audit  # noqa: E402
 import report  # noqa: E402
 from test_inspect import Run, finding  # noqa: E402
 from test_lint_mcp import Transcripts  # noqa: E402
+from test_probe import OPEN, answer, path_of, skills  # noqa: E402
 
 APPLY = script("scripts", "apply.py")
 CLAUDE = ("# Project\n\nUse tabs everywhere.\nUse spaces everywhere.\n\n"
@@ -405,7 +406,7 @@ class SecretTest(unittest.TestCase):
         self.assertEqual(out["guarded"], {".mcp.json": "holds a literal secret"})
         self.assertEqual(a.statuses()[self.quoting()["id"]], "manual")
         a.accept(fix([stored(TABS)["id"]]))
-        self.assertIsNotNone(a.verify()["judge"])
+        self.assertTrue(a.verify()["judges"])
         self.assertNotIn(SECRET, a.raw_run() + json.dumps(out))
 
     def test_a_file_that_cannot_be_checked_is_guarded(self):
@@ -785,7 +786,7 @@ class VerifyLintTest(unittest.TestCase):
         self.assertEqual(verdicts(out), {ids[0]: "gone", ids[1]: "remains"})
         self.assertEqual([(f["check"], f["locations"][0]["quote"]) for f in out["new"]],
                          [("S4", "[a third](docs/third.md)")])
-        self.assertEqual((out["outside_plan"], out["judge"]), ([], None))
+        self.assertEqual((out["outside_plan"], out["judges"]), ([], []))
 
     def test_list_positions_are_counted(self):
         def allow(*rules):
@@ -864,7 +865,9 @@ class VerifyInspectTest(unittest.TestCase):
     def test_the_prompt_tells_neither_the_plan_nor_a_guarded_file(self):
         out = self.a.verify(1)
         self.assertEqual(verdicts(out), {self.tabs["id"]: "pending"})
-        prompt = read(out["judge"]["prompt"])
+        judge, = out["judges"]
+        self.assertEqual(judge["agent"], "harness-keeper:inspector")
+        prompt = read(judge["prompt"])
         self.assertIn("Use tabs everywhere.", prompt)
         self.assertIn("Internal contradiction", prompt)
         self.assertNotIn(self.both["id"], prompt)
@@ -875,7 +878,7 @@ class VerifyInspectTest(unittest.TestCase):
         def verdict(f, value, reason="Read it."):
             return {"finding": f["id"], "verdict": value, "reason": reason}
 
-        judge = self.a.verify(1, 2)["judge"]
+        judge, = self.a.verify(1, 2)["judges"]
         for given, expected in [
                 ([verdict(self.tabs, "gone"), verdict(self.both, "remains")], ["gone", "remains"]),
                 ([verdict(self.tabs, "gone")], ["gone", "unchecked"]),
@@ -887,17 +890,17 @@ class VerifyInspectTest(unittest.TestCase):
                 self.reply(judge, {"verdicts": given})
                 out = self.a.verify(1, 2)
                 self.assertEqual([f["status"] for f in out["findings"]], expected)
-                self.assertIsNone(out["judge"])
+                self.assertEqual(out["judges"], [])
         self.reply(judge, {})
         self.assertEqual(set(verdicts(self.a.verify(1, 2)).values()), {"unchecked"})
 
     def test_another_edit_or_other_numbers_ask_again(self):
-        first = self.a.verify(1)["judge"]
+        first, = self.a.verify(1)["judges"]
         self.reply(first, {})
-        self.assertIsNone(self.a.verify(1)["judge"])
-        self.assertIsNotNone(self.a.verify(1, 2)["judge"])
+        self.assertEqual(self.a.verify(1)["judges"], [])
+        self.assertTrue(self.a.verify(1, 2)["judges"])
         self.a.p.write("CLAUDE.md", "Use spaces.\n")
-        self.assertNotEqual(self.a.verify(1)["judge"]["result"], first["result"])
+        self.assertNotEqual(self.a.verify(1)["judges"][0]["result"], first["result"])
 
     def test_only_a_check_that_judges_by_history_gets_it(self):
         stacked = stored(dict(TABS, check="C20"))
@@ -906,7 +909,7 @@ class VerifyInspectTest(unittest.TestCase):
                 self.a.p.write("CLAUDE.md", CLAUDE)
                 self.a.prepare_findings(f)
                 self.a.accept(fix([f["id"]]))
-                prompt = read(self.a.verify()["judge"]["prompt"])
+                prompt = read(self.a.verify()["judges"][0]["prompt"])
                 self.assertEqual("## Git history" in prompt, expected)
                 head = git(self.a.p.root, "rev-parse", "HEAD")
                 self.assertEqual("- %s" % head[:12] in prompt, expected)
@@ -919,7 +922,7 @@ class VerifyInspectTest(unittest.TestCase):
         a.accept(fix([f["id"]], [rel]))
         a.p.write(rel, settings(env={"API_TOKEN": SECRET}))
         out = a.verify()
-        self.assertEqual((verdicts(out), out["judge"]), ({f["id"]: "unchecked"}, None))
+        self.assertEqual((verdicts(out), out["judges"]), ({f["id"]: "unchecked"}, []))
         self.assertEqual([n["check"] for n in out["new"]], ["M3"])
         self.assertNotIn(SECRET, json.dumps(out) + a.raw_run())
 
@@ -996,6 +999,160 @@ class CliTest(unittest.TestCase):
         self.assertIn("run apply.py plan first", a.stderr)
         a.accept(fix([tabs["id"]]))
         a.call("verify", a.dir, "2", status=2)
+
+
+ALPHA, BETA = path_of("alpha"), path_of("beta")
+
+
+def probed(rel, quote=OPEN, situation="The user has a note.", **changes):
+    return stored(finding("C16", rel, quote), source="probe",
+                  probe={"scenario": situation, "answers": ["A.", "B.", "C."]}, **changes)
+
+
+class VerifyProbeTest(unittest.TestCase):
+    def setUp(self):
+        self.a = Apply(self, dict(skills("alpha", "beta"), **{"CLAUDE.md": CLAUDE}))
+        self.alpha, self.beta, self.tabs = probed(ALPHA), probed(BETA), stored(TABS)
+
+    def approve(self, *findings):
+        self.a.prepare_findings(*findings)
+        self.a.accept(*[fix([f["id"]], [f["locations"][0]["file"]]) for f in findings])
+        self.numbers = range(1, len(findings) + 1)
+
+    def edit(self, rel, text="Put the note in notes.md."):
+        self.a.p.write(rel, read(self.a.p.path(rel)).replace(OPEN, text))
+
+    def verify(self):
+        return self.a.verify(*self.numbers)
+
+    def names(self, out):
+        return [os.path.basename(j["prompt"]) for j in out["judges"]]
+
+    def read_again(self, out, count=1, value=None):
+        self.assertEqual([j["agent"] for j in out["judges"]], ["harness-keeper:prober"] * 3)
+        for judge in out["judges"]:
+            write(judge["result"], json.dumps(value if value is not None else {
+                "answers": [answer("scenario-%d" % n) for n in range(1, count + 1)]}))
+        return self.verify()
+
+    def compare(self, out, **by_id):
+        judge, = out["judges"]
+        write(judge["result"], json.dumps({"verdicts": [
+            {"finding": fid, "verdict": verdict, "reason": "Read."}
+            for fid, verdict in by_id.items()]}))
+        return self.verify()
+
+    def test_a_finding_from_a_report_is_applicable_and_one_off_a_skill_is_not(self):
+        f = dict(self.alpha)
+        for given, status in [(f, "holds"),
+                              (probed("CLAUDE.md", "Use tabs everywhere."), "invalid"),
+                              (dict(f, probe=dict(f["probe"], answers=[])), "invalid"),
+                              (probed(ALPHA, "Not in the file."), "stale"),
+                              (stored(finding("C1", ALPHA, OPEN), source="probe",
+                                      probe=f["probe"]), "invalid"),
+                              (probed(ALPHA, "Put"), "invalid"),
+                              (stored(dict(self.alpha, locations=self.alpha["locations"]
+                                           + self.beta["locations"]), source="probe",
+                                      probe=f["probe"]), "invalid")]:
+            with self.subTest(status=status):
+                self.a.prepare_findings(given)
+                self.assertEqual(list(self.a.statuses().values()), [status])
+
+    def issue(self, *findings):
+        git(self.a.p.root, "remote", "add", "origin", "https://github.com/acme/api.git")
+        write(os.path.join(self.a.work.name, "issue.json"), json.dumps({
+            "number": 7, "author_association": "OWNER", "title": "Fix the rules", "state": "open",
+            "html_url": "https://github.com/acme/api/issues/7",
+            "body": audit.issue_body("Why", list(findings), ENVELOPE)}))
+        return self.a.prepare("7")
+
+    def test_a_finding_from_an_issue_is_applicable(self):
+        self.assertEqual(self.issue(self.alpha)["applicable"], [self.alpha["id"]])
+
+    def test_an_invalid_one_does_not_hide_the_issue_title(self):
+        for check in ("C16", "C17"):
+            with self.subTest(check=check):
+                self.a = Apply(self, dict(skills("alpha"), **{"CLAUDE.md": CLAUDE}))
+                bad = dict(self.alpha, check=check, id="%s-00000000" % check)
+                out = self.issue(self.alpha, bad)
+                self.assertEqual((out["counts"]["invalid"], out["source"]["title"]),
+                                 (1, "Fix the rules"))
+
+    def test_more_than_five_skills_are_read_in_two_batches(self):
+        names = ["s%d" % n for n in range(6)]
+        self.a = Apply(self, skills(*names))
+        self.approve(*[probed(path_of(n)) for n in names])
+        judges = self.verify()["judges"]
+        self.assertEqual(len(judges), 6)
+        asked = [read(j["prompt"]).split("## Scenarios")[1] for j in judges]
+        self.assertEqual([text.count('"scenario": ') for text in asked], [5] * 3 + [1] * 3)
+
+    def test_three_readers_then_one_comparer(self):
+        self.approve(self.alpha)
+        self.edit(ALPHA)
+        out = self.verify()
+        self.assertEqual(verdicts(out), {self.alpha["id"]: "pending"})
+        prompt = read(out["judges"][0]["prompt"])
+        self.assertIn("The user has a note.", prompt)
+        for hidden in (OPEN, self.alpha["id"], self.a.p.root):
+            self.assertNotIn(hidden, prompt)
+        self.assertEqual(self.names(self.verify()), self.names(out))
+        out = self.read_again(out)
+        self.assertIn(OPEN, read(out["judges"][0]["prompt"]))
+        out = self.compare(out, **{self.alpha["id"]: "gone"})
+        self.assertEqual((verdicts(out), out["judges"]), ({self.alpha["id"]: "gone"}, []))
+
+    def test_an_edit_elsewhere_asks_no_reader_again(self):
+        self.approve(self.alpha, self.beta)
+        out = self.read_again(self.verify(), count=2)
+        ids = (self.alpha["id"], self.beta["id"])
+        out = self.compare(out, **dict.fromkeys(ids, "remains"))
+        self.assertEqual(set(verdicts(out).values()), {"remains"})
+        self.a.p.write("package.json", "{}\n")
+        self.assertEqual(self.verify()["judges"], [])
+        self.a.p.write("CLAUDE.md", CLAUDE + "Notes go in notes.md.\n")
+        out = self.verify()
+        self.assertEqual(len(out["judges"]), 1)
+        self.assertIn("## Findings", read(out["judges"][0]["prompt"]))
+        self.edit(ALPHA)
+        out = self.verify()
+        self.assertEqual(len(out["judges"]), 3)
+        out = self.read_again(out)
+        self.assertIn("## Findings", read(out["judges"][0]["prompt"]))
+        out = self.compare(out, **dict.fromkeys(ids, "gone"))
+        self.assertEqual(set(verdicts(out).values()), {"gone"})
+
+    def test_beside_an_inspect_finding(self):
+        self.approve(self.tabs, self.alpha)
+        out = self.verify()
+        self.assertEqual([j["agent"].split(":")[1] for j in out["judges"]],
+                         ["inspector"] + ["prober"] * 3)
+
+    def test_other_numbers_later_keep_what_was_judged(self):
+        self.approve(self.alpha, self.beta)
+        out = self.read_again(self.verify(), count=2)
+        write(out["judges"][0]["result"], json.dumps({"verdicts": [
+            {"finding": self.alpha["id"], "verdict": "gone", "reason": "Read."}]}))
+        self.assertEqual(verdicts(self.a.verify(2)), {self.beta["id"]: "unchecked"})
+        self.assertEqual(verdicts(self.a.verify(1)), {self.alpha["id"]: "gone"})
+
+    def test_answers_that_cannot_be_used_leave_it_unchecked_at_once(self):
+        self.approve(self.alpha)
+        out = self.read_again(self.verify(), value={})
+        self.assertEqual((verdicts(out), out["judges"]), ({self.alpha["id"]: "unchecked"}, []))
+
+    def test_a_verdict_that_is_no_valid_unicode_leaves_it_unchecked(self):
+        self.approve(self.alpha)
+        out = self.read_again(self.verify())
+        write(out["judges"][0]["result"], json.dumps({"verdicts": [
+            {"finding": self.alpha["id"], "verdict": "gone", "reason": "\ud83d"}]}))
+        self.assertEqual(verdicts(self.verify()), {self.alpha["id"]: "unchecked"})
+
+    def test_a_deleted_skill_is_unchecked(self):
+        self.approve(self.alpha)
+        os.unlink(self.a.p.path(ALPHA))
+        out = self.verify()
+        self.assertEqual((verdicts(out), out["judges"]), ({self.alpha["id"]: "unchecked"}, []))
 
 
 if __name__ == "__main__":

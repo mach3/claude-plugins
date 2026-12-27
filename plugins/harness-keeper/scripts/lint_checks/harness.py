@@ -66,14 +66,6 @@ def ls_files(root, *args):
     return [os.fsdecode(name) for name in result.stdout.split(b"\0") if name]
 
 
-def is_utf8(name):
-    try:
-        name.encode("utf-8")
-    except UnicodeEncodeError:
-        return False
-    return True
-
-
 def inside(path, root):
     return path == root or path.startswith(root + os.sep)
 
@@ -303,7 +295,7 @@ class Harness:
         return out
 
     def _accept(self, rel):
-        if not is_utf8(rel):
+        if not report.is_utf8(rel):
             self.skipped.append({"path": rel.encode("utf-8", "backslashreplace").decode("utf-8"),
                                  "reason": "the name cannot be written as UTF-8"})
             return False

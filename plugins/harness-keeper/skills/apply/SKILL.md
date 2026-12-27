@@ -1,6 +1,6 @@
 ---
 name: apply
-description: Fix findings in the project's Claude Code harness (CLAUDE.md and its imports, AGENTS.md, .claude/ settings, skills, commands, agents and hooks, .mcp.json) taken from a harness-keeper report or from an issue audit filed. Checks which findings still hold, plans the smallest fixes, asks once with the list of planned fixes, makes only the approved edits, and checks again whether each finding is gone. Leaves the edits uncommitted. Use when the user says "/harness-keeper:apply", "apply the harness report", "fix the harness findings" or "fix the findings in issue 12"; do not use to find problems (use lint, inspect or audit), to remove ablate candidates, or to change project code.
+description: Fix findings in the project's Claude Code harness (CLAUDE.md and its imports, AGENTS.md, .claude/ settings, skills, commands, agents and hooks, .mcp.json) taken from a harness-keeper report or from an issue audit filed. Checks which findings still hold, plans the smallest fixes, asks once with the list of planned fixes, makes only the approved edits, and checks again whether each finding is gone. Leaves the edits uncommitted. Use when the user says "/harness-keeper:apply", "apply the harness report", "fix the harness findings" or "fix the findings in issue 12"; do not use to find problems (use lint, inspect, probe or audit), to remove ablate candidates, or to change project code.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/apply.py:*), Read
 ---
 
@@ -107,15 +107,21 @@ Pass the numbers of the approved fixes:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/apply.py verify <run> <n> <n>...
 ```
 
-It prints `{"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered", "outside_plan", "broken", "judge"}`.
+It prints `{"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered", "outside_plan", "broken", "judges": [{"agent", "prompt", "result"}]}`.
 
-When `judge` is not null, launch one Agent call in the foreground (`run_in_background: false`): `subagent_type` `harness-keeper:inspector`, and the whole text of the `judge.prompt` file as the prompt. Add nothing to it; the judge must not learn what you changed. Take the fenced `json` block of its reply and write it with the Write tool to `judge.result`, unchanged. When the reply has no JSON block, write `{}`, which leaves its findings `unchecked`; do not launch a second inspector. Then run the same `verify` command again.
+While `judges` is not empty:
+
+1. Launch one Agent call per entry, all in one message, in the foreground (`run_in_background: false`), with its `agent` as the `subagent_type`. For `harness-keeper:inspector`, the prompt is the whole text of the `prompt` file; for `harness-keeper:prober`, it is only the sentence `Carry out the task in the file <prompt>.` Add nothing to either; the judges must not learn what you changed.
+2. Take the fenced `json` block of each reply and write it with the Write tool to that entry's `result`, unchanged. When a reply has no JSON block or the agent failed, write `{}`, which leaves its findings `unchecked`; do not launch it a second time.
+3. Run the same `verify` command again. A `probe` finding takes two rounds: three readers, then one comparer.
+
+Correct nothing before `judges` is empty.
 
 When an approved finding `remains`, or `broken` names a file, correct all of it once, within the approved fixes and their files, and verify again the same way. `broken` names files your edits left unparsable: repair only the syntax or the encoding. You may read and edit such a file for that, because it was checked for secrets before the edits. What the user approved as exact lines must not change without asking, except to repair that syntax. Do not correct a second time, and do not fix anything else that is under `new` or `uncovered`.
 
 ## 6. Report
 
-1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed.
+1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed. For a `probe` finding (C16, C17), give the reason and say that in this one situation new readers no longer differ on the point or have to fill it in, or that a harness file settles it; never that it is proven fixed, since three readers can agree by chance.
 2. `new`: problems lint reports only since the edits. `uncovered`: older problems that a check which could not run before now shows.
 3. `outside_plan`: files that changed although no approved fix names them. Someone else may have changed them; say "changed outside the plan".
 4. Any file still in `broken`, first of all: the program that reads it may reject it until its syntax is repaired.
