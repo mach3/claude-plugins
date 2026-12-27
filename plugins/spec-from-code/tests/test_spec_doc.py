@@ -988,8 +988,20 @@ class SpecDocTest(unittest.TestCase):
             "=== B-002: Charge", "--- `src/a.ts:4`", "4\tline 4",
             "--- `src/a.ts:5-6`", "5\tline 5", "6\tline 6", "",
             "=== I-001: One charge", "--- `%s`" % head, "init"]))
+        self.assertEqual(read(os.path.join(prepared["run"], "excerpts.txt")), result.stdout)
+        result = run(SPEC_DOC, "excerpts", prepared["run"], "B-001", cwd=self.repo)
+        self.assertEqual(read(os.path.join(prepared["run"], "excerpts.txt")), result.stdout)
         self.assertIn("B-009 is not in the draft",
                       self.call("excerpts", prepared["run"], "B-009", code=2))
+
+    def test_excerpts_do_not_write_through_a_link(self):
+        prepared = self.draft()
+        self.write("outside.txt", "keep\n")
+        saved = os.path.join(prepared["run"], "excerpts.txt")
+        os.symlink(self.path("outside.txt"), saved)
+        result = run(SPEC_DOC, "excerpts", prepared["run"], cwd=self.repo)
+        self.assertEqual(read(self.path("outside.txt")), "keep\n")
+        self.assertEqual(read(saved), result.stdout)
 
     def test_several_cited_files_are_each_read_whole(self):
         self.write("src/b.ts", "")
@@ -1015,6 +1027,8 @@ class SpecDocTest(unittest.TestCase):
                     prepared = self.draft()
                     result = run(SPEC_DOC, "excerpts", prepared["run"], "B-002", cwd=self.repo)
                     self.assertIn("4\t" + text, result.stdout)
+                    self.assertEqual(read(os.path.join(prepared["run"], "excerpts.txt")),
+                                     result.stdout)
         self.write("src/a.ts", CODE.encode().replace(b"line 4", b"\x81 x"))
         self.commit()
         result = run(SPEC_DOC, "excerpts", self.draft()["run"], "B-002", cwd=self.repo)

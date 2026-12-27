@@ -12,7 +12,7 @@ usage:
   spec_doc.py check RUN
       Check the draft against the format in skills/clarify/format.md.
   spec_doc.py excerpts RUN [ID...]
-      Print the code the items cite, at the document's commit.
+      Print the code the items cite, at the document's commit, and save it as RUN/excerpts.txt.
   spec_doc.py stamp RUN ID...
       Stamp the decisions of these items in the draft.
   spec_doc.py finish RUN
@@ -39,7 +39,7 @@ import traceback
 DEFAULT_DIR = "docs/specs"
 FORMAT = "1"
 MARK = "spec-from-code"
-STATE, DRAFT, ORIGINAL = "state.json", "draft.md", "original.md"
+STATE, DRAFT, ORIGINAL, EXCERPTS = "state.json", "draft.md", "original.md", "excerpts.txt"
 # ls-remote can hang on an unresponsive origin.
 LS_REMOTE_TIMEOUT_SECONDS = 20
 HEAD_BYTES = 2048
@@ -1116,7 +1116,9 @@ def main(argv):
             result = Checker(run).check()
             code = 1 if result["errors"] else 0
         elif args.command == "excerpts":
-            print(excerpts(run, args.ids))
+            text = excerpts(run, args.ids)
+            replace_file(os.path.join(run.path, EXCERPTS), (text + "\n").encode("utf-8"))
+            print(text)
             return 0
         elif args.command == "stamp":
             result = stamp(run, args.ids)
