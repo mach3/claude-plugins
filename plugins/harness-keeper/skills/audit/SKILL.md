@@ -89,7 +89,7 @@ Read the Markdown report at the `markdown` path. Report, in this order:
 
 1. The counts by severity, and the number of `ablate` candidates.
 2. The checks that did not run (`skipped` and `not_available`), each with its reason, so that a check that did not run is never read as "no problems". Name the `failed_units`, and the skills in `unprobed` with their reasons.
-3. Every `error` and `warning` finding: its check, title, location and suggestion. For a `probe` finding (C16, C17), add the scenario. "No ambiguity found" for a skill is not proof that it is clear: the readers are the same model.
+3. Every `error` and `warning` finding: its check, title, location and suggestion. For a `probe` finding (C16, C17), add the scenario. "No ambiguity found" for a skill is not proof that it is clear: the readers are the same model. Where the report says that assumptions were left out for a skill, give the number: points a reader reported filling in without an exact quote of the skill's line, or incompletely, so the comparer did not see them. The number adds up the three readers, so several can be about the same point.
 4. The `ablate` candidates in one line each. They are never filed.
 5. `dropped` and `changed_files`, as inspect reports them, and every entry of `repairs`.
 6. `carried`: the findings left out because an open issue already holds them, with the issue numbers; `unreadable`: issues whose findings block could not be read, so their findings may be filed again; `too_long`: findings too long for one issue body, which are only in the report.

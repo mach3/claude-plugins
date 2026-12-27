@@ -626,7 +626,7 @@ def shown(findings):
     return [f for f in live if f["id"] not in replaced]
 
 
-def _count(n, noun):
+def count_of(n, noun):
     return "%d %s%s" % (n, noun, "" if n == 1 else "s")
 
 
@@ -639,9 +639,12 @@ def _render_probe(lines, probe):
         judged = [s for s in scenarios if s["outcome"]]
         ids = list(dict.fromkeys(fid for s in scenarios for fid in s["findings"]))
         summary = (", ".join(ids) if ids else
-                   "no ambiguity found in %s" % _count(len(judged), "scenario"))
+                   "no ambiguity found in %s" % count_of(len(judged), "scenario"))
         if len(judged) < len(scenarios):
             summary += "; %d not judged" % (len(scenarios) - len(judged))
+        left_out = sum(s["left_out"] for s in scenarios)
+        if left_out:
+            summary += "; %s left out" % count_of(left_out, "assumption")
         lines.append("- `%s`: %s" % (entry["skill"], summary))
         for s in scenarios:
             lines.append("  - %s, %s, tests: %s" % (s["check"], s["outcome"] or "not judged",

@@ -47,7 +47,7 @@ Read the Markdown report at the `markdown` path. Report in this order:
 
 1. Every finding: its check, title, location and suggestion, with the scenario and what the readers would do in it. When their answers agree, name the point they each had to fill in.
 2. The skills with no ambiguity found, with the number of scenarios. Say once that this is not proof that a skill is clear: the readers are the same model and can misread a line the same way.
-3. The points that were dismissed, in one line each with the reason, and the scenarios that were not judged.
+3. The points that were dismissed, in one line each with the reason, the scenarios that were not judged, and, for every skill beside which the report says so, the number of assumptions left out: points a reader reported filling in without an exact quote of the skill's line, or incompletely, so the comparer did not see them. The number adds up the three readers, so several can be about the same point.
 4. The skills not probed (`unprobed`), each with its reason, and the checks that were `skipped`, so that a skill nobody probed is never read as "no problems".
 5. `dropped`: how many findings were thrown away because their quotes did not match the skill, repeated another finding, broke the format, or were about a skill that changed.
 6. The path of the report, and the stderr line suggesting a `.gitignore` entry when the script printed one.

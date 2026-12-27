@@ -887,7 +887,7 @@ def _ask_readers(run, state, records, harness, answer_keys):
         ask = {"number": number, "keys": {}, "copies": {},
                "names": ["reader-%d" % n for n in range(1, report.READERS + 1)]}
         for n, rel in enumerate(skills[i:i + probe.BATCH_SKILLS], 1):
-            key, copy = "skill-%d" % n, "reread-%d-skill-%d.md" % (number, n)
+            key, copy = "skill-%d" % n, "skill-%d-%d.md" % (number, n)
             paths[key] = os.path.join(run, copy)
             digest = probe.snapshot(harness, rel, paths[key])
             for r in by_skill[rel]:
@@ -908,7 +908,7 @@ def _ask_comparer(run, state, records, harness, others, answer_keys, verdict_key
     for r in records:
         rel, f = r["files"][0], r["finding"]
         if rel not in paths:
-            paths[rel] = os.path.join(run, "reread-%d-skill-%d.md" % (number, len(paths) + 1))
+            paths[rel] = os.path.join(run, "skill-%d-%d.md" % (number, len(paths) + 1))
             probe.snapshot(harness, rel, paths[rel])
         items.append({"finding": r["id"], "skill": paths[rel], "problem": f["title"],
                       "quotes": [loc["quote"] for loc in f["locations"]],
@@ -925,7 +925,9 @@ def _judge_probe(run, records, harness, guarded):
     path = os.path.join(run, REREADS)
     state = load_json(path) or {"number": 0, "asks": [], "answers": {}, "verdicts": {}}
     _absorb(run, state)
-    others = [rel for rel in probe.markdown_files(harness) if not _guards(harness, guarded, [rel])]
+    readable = [rel for rel in probe.markdown_files(harness)
+                if not _guards(harness, guarded, [rel])]
+    others = probe.settling_files(harness, readable)
     context = hashlib.sha256(json.dumps(
         [(rel, inspection.sha256(harness.abs(rel))) for rel in others]).encode("utf-8")).hexdigest()
     out, open_records, answer_keys, verdict_keys = {}, [], {}, {}
@@ -933,7 +935,7 @@ def _judge_probe(run, records, harness, guarded):
         rel = r["files"][0]
         if not harness.exists(rel):
             out[r["id"]] = "unchecked", "%s no longer exists" % rel
-        elif rel not in others:
+        elif rel not in readable:
             guards = _guards(harness, guarded, [rel])
             out[r["id"]] = "unchecked", ("%s %s" % (guards[0], guarded[guards[0]]) if guards else
                                          "%s: %s" % (rel, probe.NOT_MARKDOWN))
@@ -946,7 +948,11 @@ def _judge_probe(run, records, harness, guarded):
     for r in open_records:
         key, verdict = answer_keys[r["id"]], state["verdicts"].get(verdict_keys[r["id"]])
         if verdict:
-            out[r["id"]] = tuple(verdict)
+            status, reason = verdict
+            count = probe.left_out(state["answers"][key])
+            if status == "gone" and count:
+                reason += " (%s left out)" % report.count_of(count, "assumption")
+            out[r["id"]] = status, reason
             continue
         if key in state["answers"] and state["answers"][key] is None:
             out[r["id"]] = "unchecked", "the readers gave no usable answer"

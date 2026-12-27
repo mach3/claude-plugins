@@ -1094,7 +1094,7 @@ class VerifyProbeTest(unittest.TestCase):
         self.assertEqual(verdicts(out), {self.alpha["id"]: "pending"})
         prompt = read(out["judges"][0]["prompt"])
         self.assertIn("The user has a note.", prompt)
-        for hidden in (OPEN, self.alpha["id"], self.a.p.root):
+        for hidden in (OPEN, self.alpha["id"], self.a.p.root, "reread"):
             self.assertNotIn(hidden, prompt)
         self.assertEqual(self.names(self.verify()), self.names(out))
         out = self.read_again(out)
@@ -1121,6 +1121,30 @@ class VerifyProbeTest(unittest.TestCase):
         self.assertIn("## Findings", read(out["judges"][0]["prompt"]))
         out = self.compare(out, **dict.fromkeys(ids, "gone"))
         self.assertEqual(set(verdicts(out).values()), {"gone"})
+
+    def test_a_local_file_settles_nothing(self):
+        self.a.p.write("CLAUDE.local.md", "Notes go in notes.md.\n")
+        self.a.p.write(".gitignore", ".claude/harness-keeper/\nmine.md\n")
+        self.a.p.write("CLAUDE.md", CLAUDE + "@mine.md\n")
+        self.a.p.write("mine.md", "Notes go in notes.md.\n")
+        self.approve(self.alpha)
+        out = self.read_again(self.verify())
+        prompt = read(out["judges"][0]["prompt"])
+        self.assertIn(self.a.p.path("CLAUDE.md"), prompt)
+        self.assertNotIn("CLAUDE.local.md", prompt)
+        self.assertNotIn("mine.md", prompt)
+
+    def test_gone_names_the_assumptions_the_comparer_did_not_see(self):
+        bad = {"answers": [answer(assumed=[{"line": "Not there.", "chose": "a", "other": "b"}])]}
+        for value, verdict, reason in ((bad, "gone", "Read. (3 assumptions left out)"),
+                                       (bad, "remains", "Read."), (None, "gone", "Read.")):
+            with self.subTest(verdict=verdict, reason=reason):
+                self.approve(self.alpha)
+                out = self.read_again(self.verify(), value=value)
+                self.assertNotIn("left_out", read(out["judges"][0]["prompt"]))
+                out = self.compare(out, **{self.alpha["id"]: verdict})
+                self.assertEqual([(f["status"], f["reason"]) for f in out["findings"]],
+                                 [(verdict, reason)])
 
     def test_beside_an_inspect_finding(self):
         self.approve(self.tabs, self.alpha)

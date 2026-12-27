@@ -46,7 +46,7 @@ Read the `findings` file, then the harness files the findings under `# Findings 
 
 Confirm each problem in the files as they are now; quotes can survive after the problem is gone. A finding whose problem is not there goes to `dropped`, and so does one that can only be fixed outside the harness, such as in project code or a hook script outside `.claude/`.
 
-For the others, choose the smallest fix, trying the actions in this order: `remove`, `merge`, `move` or `scriptify`, `rewrite`, `add`. Use `fix_reference` for a broken reference, and `promote` or `demote` when the finding suggests it. Choose `add` only when you can say why nothing earlier works. Before you point a command, path or script somewhere else (D1, D2, S4, P7), confirm that the new target exists: lint stays silent on forms it cannot judge, so its silence afterwards is no proof.
+For the others, choose the smallest fix, trying the actions in this order: `remove`, `merge`, `move` or `scriptify`, `rewrite`, `add`. Settle a C16 or C17 finding in the skill or in a file everyone has, never in `CLAUDE.local.md` or a file git ignores: the judge in step 5 does not count those, so the finding would stay. Use `fix_reference` for a broken reference, and `promote` or `demote` when the finding suggests it. Choose `add` only when you can say why nothing earlier works. Before you point a command, path or script somewhere else (D1, D2, S4, P7), confirm that the new target exists: lint stays silent on forms it cannot judge, so its silence afterwards is no proof.
 
 Start from the groups in the file. Put findings that touch the same lines in one fix, since the user approves or refuses a fix as a whole.
 
@@ -121,7 +121,7 @@ When an approved finding `remains`, or `broken` names a file, correct all of it 
 
 ## 6. Report
 
-1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed. For a `probe` finding (C16, C17), give the reason and say that in this one situation new readers no longer differ on the point or have to fill it in, or that a harness file settles it; never that it is proven fixed, since three readers can agree by chance.
+1. Each approved finding: `gone`, `remains` or `unchecked`, with the reason. For a lint finding, say that lint no longer reports it, not that it is proven fixed. For a `probe` finding (C16, C17), give the reason and say that in this one situation new readers no longer differ on the point or have to fill it in, or that a harness file settles it; never that it is proven fixed, since three readers can agree by chance. When the reason says that assumptions were left out, readers filled in points that the comparer did not see: say so, and that the number adds up the three readers, so several can be about the same point.
 2. `new`: problems lint reports only since the edits. `uncovered`: older problems that a check which could not run before now shows.
 3. `outside_plan`: files that changed although no approved fix names them. Someone else may have changed them; say "changed outside the plan".
 4. Any file still in `broken`, first of all: the program that reads it may reject it until its syntax is repaired.

@@ -41,7 +41,7 @@ import inspection  # noqa: E402
 import report  # noqa: E402
 from inspection import UsageError  # noqa: E402
 from lint import fail, project_root  # noqa: E402
-from lint_checks.harness import SKILL, Harness, inside  # noqa: E402
+from lint_checks.harness import SKILL, Harness, git, inside  # noqa: E402
 
 PROMPTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "probe_prompts.md")
 CHECKS = ("C16", "C17")
@@ -69,6 +69,26 @@ def markdown_files(harness):
     """A .md file can be a symlink to a settings file, which can hold a secret."""
     return [rel for rel in harness.md_files()
             if os.path.realpath(harness.abs(rel)).lower().endswith(".md")]
+
+
+def _ignored(harness, rel):
+    """Asks in each path's own directory: git refuses a path beyond a symlink or in a submodule."""
+    parts = rel.split("/")
+    steps = [harness.abs("/".join(parts[:n])) for n in range(1, len(parts) + 1)]
+    for path in [p for p in steps if os.path.islink(p)] + [os.path.realpath(steps[-1])]:
+        result = git(os.path.dirname(path), "check-ignore", "-q", "--", os.path.basename(path))
+        if result is not None and result.returncode == 0:
+            return True
+    return False
+
+
+def settling_files(harness, rels):
+    """Those of the Markdown files rels that can settle a point. CLAUDE.local.md and files git
+    ignores cannot: nobody else who uses the skill has them."""
+    listed = set(harness.candidates() if harness.in_git else rels)
+    return [rel for rel in rels if rel.split("/")[-1].lower() != "claude.local.md"
+            and (rel in listed and not os.path.islink(harness.abs(rel))
+                 or not _ignored(harness, rel))]
 
 
 def snapshot(harness, rel, target):
@@ -173,7 +193,7 @@ def prepare(parent, names=(), cwd=None):
                        "sha256": snapshot(harness, rel, os.path.join(run, name))})
     report.write_whole(os.path.join(run, inspection.STATE), json.dumps({
         "root": root, "in_git": in_git, "skills": skills, "unprobed": unprobed,
-        "markdown": markdown}, ensure_ascii=False))
+        "markdown": settling_files(harness, markdown)}, ensure_ascii=False))
     return {"run": run, "skills": [s["file"] for s in skills], "unprobed": unprobed}
 
 
@@ -219,12 +239,22 @@ def _writer_prompt(skills):
     return "\n".join(_task("Writer", checks=True) + skill_list(skills))
 
 
+def _compared(answers):
+    return [{k: a[k] for k in ("actions", "stops_at", "assumed", "missing")} for a in answers]
+
+
+def left_out(answers):
+    """How many assumptions the readers gave that the comparer does not see."""
+    return sum(a["left_out"] for a in answers)
+
+
 def _comparer_prompt(scenarios, answers, skills, root, others):
     lines = _task("Comparer", points=True, checks=True) + skill_list(skills)
     lines += other_files(root, others) + ["## Scenarios", ""]
     return "\n".join(lines + _json_block([
         {"scenario": s["id"], "skill": s["skill"], "check": s["check"],
-         "situation": s["situation"], "lines": s["lines"], "answers": answers[s["id"]]}
+         "situation": s["situation"], "lines": s["lines"],
+         "answers": _compared(answers[s["id"]])}
         for s in scenarios]))
 
 
@@ -233,7 +263,8 @@ def judge_prompt(findings, copies, root, others):
     lines = _task("Judge", points=True) + ["## Skills", ""]
     lines += ["- `%s`" % path for path in copies] + [""]
     lines += other_files(root, others) + ["## Findings", ""]
-    return "\n".join(lines + _json_block(findings))
+    return "\n".join(lines + _json_block(
+        [dict(f, answers=_compared(f["answers"])) for f in findings]))
 
 
 def _items(reply, key, name, expected, problems):
@@ -313,7 +344,8 @@ def _texts(value):
 
 
 def check_answers(reply, texts):
-    """({scenario id: answer}, problems); texts maps each scenario id to its skill's text."""
+    """({scenario id: answer}, problems); texts maps each scenario id to its skill's text. An
+    answer's left_out counts the assumptions that quote no line of the skill or are incomplete."""
     problems, out = [], {}
     for sid, item in _items(reply, "answers", "scenario", list(texts), problems).items():
         found = []
@@ -330,12 +362,14 @@ def check_answers(reply, texts):
         problems += found
         if found:
             continue
+        kept = [{k: a[k] for k in ("line", "chose", "other")} for a in assumed
+                if isinstance(a, dict) and _verbatim(a.get("line"), texts[sid])
+                and report.is_text(a.get("chose")) and report.is_text(a.get("other"))]
         out[sid] = {
             "actions": [report.one_line(a) for a in actions],
             "stops_at": report.one_line(item["stops_at"]),
-            "assumed": [{k: a[k] for k in ("line", "chose", "other")} for a in assumed
-                        if isinstance(a, dict) and _verbatim(a.get("line"), texts[sid])
-                        and report.is_text(a.get("chose")) and report.is_text(a.get("other"))],
+            "assumed": kept,
+            "left_out": len(assumed) - len(kept),
             "missing": [report.one_line(m) for m in missing]}
     return out, problems
 
@@ -500,7 +534,7 @@ def _batch(run, state, files, number, skills):
             for s in entry["scenarios"]:
                 scenarios.append(dict(s, id="scenario-%d" % (len(scenarios) + 1), skill=key,
                                       file=by_key[key], outcome=None, findings=[], dismissed=[],
-                                      invalid=0))
+                                      invalid=0, left_out=0))
     if scenarios:
         prompt = reader_prompt(scenarios, copies)
         by_scenario = {s["id"]: texts[s["skill"]] for s in scenarios}
@@ -520,7 +554,7 @@ def _batch(run, state, files, number, skills):
                             lambda reply: check_outcomes(reply, answered, answers, files),
                             _joined, pending)
             for s in answered:
-                s.update(outcomes.get(s["id"], {}))
+                s.update(outcomes.get(s["id"], {}), left_out=left_out(answers[s["id"]]))
                 entries[s["skill"]]["reason"] = NOT_FINISHED if pending else NO_OUTCOME
     return list(entries.values()), pending
 
@@ -591,9 +625,9 @@ def draft(run):
                 judged[s["check"]] = True
             shown.append({"check": s["check"], "lines": report.redact(s["lines"]),
                           "outcome": s["outcome"], "findings": list(dict.fromkeys(ids)),
-                          "dismissed": s["dismissed"]})
+                          "dismissed": s["dismissed"], "left_out": s["left_out"]})
         shown += [{"check": check, "lines": NO_LINES, "outcome": None, "findings": [],
-                   "dismissed": []} for check in entry["rejected"]]
+                   "dismissed": [], "left_out": 0} for check in entry["rejected"]]
         probed.append({"skill": rel, "scenarios": shown})
     unprobed += state["unprobed"]
     coverage = [{"check": check, "status": "ran"} if judged[check] else

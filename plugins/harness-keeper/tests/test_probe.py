@@ -243,6 +243,61 @@ class StageTest(unittest.TestCase):
         self.assertNotIn(".mcp.json", prompt)
         self.assertNotIn(self.a.p.path(path_of("alpha")), prompt)
 
+    def test_the_comparer_gets_no_file_only_this_checkout_has(self):
+        a = self.a
+        for rel, text in {".gitignore": ".claude/harness-keeper/\n/CLAUDE.local.md\nmine.md\n",
+                          "CLAUDE.md": "@mine.md\n", "mine.md": "Notes go in notes.md.\n",
+                          "docs/CLAUDE.md": "Docs.\n", "docs/CLAUDE.local.md": "Mine.\n",
+                          "CLAUDE.local.md": "Notes go in notes.md.\n",
+                          "AGENTS.md": "Not committed yet.\n"}.items():
+            a.p.write(rel, text)
+        a.prepare()
+        a.write_scenarios(written("skill-1"))
+        a.answer_all()
+        a.next()
+        prompt = a.prompt("batch-1-comparer")
+        self.assertEqual({rel: a.p.path(rel) in prompt for rel in (
+            "CLAUDE.md", "docs/CLAUDE.md", "AGENTS.md", "mine.md", "CLAUDE.local.md",
+            "docs/CLAUDE.local.md")},
+            {"CLAUDE.md": True, "docs/CLAUDE.md": True, "AGENTS.md": True, "mine.md": False,
+             "CLAUDE.local.md": False, "docs/CLAUDE.local.md": False})
+
+    def test_an_import_git_lists_under_another_path_settles_unless_it_is_ignored(self):
+        shared = {"shared/rules.md": True, "sub/notes.md": True, "own/mine.md": False,
+                  "sub/private.md": False, "local.md": False, "tracked.md": False,
+                  "claude.LOCAL.md": False}
+        a = self.a
+        a.p.write("sub/.gitignore", "private.md\n")
+        for rel in ("docs/rules.md", "sub/notes.md", "sub/private.md", "private/mine.md",
+                    "CLAUDE.local.md"):
+            a.p.write(rel, "Notes.\n")
+        a.p.write(".gitignore", ".claude/harness-keeper/\nprivate/\nlocal.md\n")
+        for link, target in (("shared", "docs"), ("own", "private"), ("local.md", "docs/rules.md"),
+                             ("tracked.md", "private/mine.md")):
+            os.symlink(target, a.p.path(link))
+        if not os.path.exists(a.p.path("claude.LOCAL.md")):
+            a.p.write("claude.LOCAL.md", "Notes.\n")
+        a.p.write("CLAUDE.md", "".join("@%s\n" % rel for rel in shared))
+        git(a.p.path("sub"), "init", "-q")
+        git(a.p.root, "update-index", "--add", "--cacheinfo", "160000,%s,sub" % ("1" * 40))
+        git(a.p.root, "add", "tracked.md")
+        a.prepare()
+        a.write_scenarios(written("skill-1"))
+        a.answer_all()
+        a.next()
+        prompt = a.prompt("batch-1-comparer")
+        self.assertEqual({rel: a.p.path(rel) in prompt for rel in shared}, shared)
+
+    def test_outside_git_the_comparer_gets_no_local_file(self):
+        a = Probe(self, dict(skills("alpha"), **{"CLAUDE.md": "Notes.\n",
+                                                 "CLAUDE.local.md": "Mine.\n"}), in_git=False)
+        a.write_scenarios(written("skill-1"))
+        a.answer_all()
+        a.next()
+        prompt = a.prompt("batch-1-comparer")
+        self.assertIn(a.p.path("CLAUDE.md"), prompt)
+        self.assertNotIn("CLAUDE.local.md", prompt)
+
     def test_a_complete_second_set_of_scenarios_replaces_a_partial_first(self):
         self.a.write_scenarios(written("skill-1", scenarios=[
             scenario(), scenario(lines="Not in the skill.")]))
@@ -316,6 +371,17 @@ class ScenarioRulesTest(unittest.TestCase):
         return probe.check_scenarios(written("skill-1", scenarios=list(scenarios),
                                              boundary=boundary), self.TEXTS)
 
+    def test_an_answer_outside_the_format_is_refused(self):
+        for bad in ({"actions": ["One."] * 4}, {"actions": [""]}, {"stops_at": None},
+                    {"stops_at": ""}):
+            with self.subTest(bad=bad):
+                out, problems = probe.check_answers({"answers": [answer(**bad)]},
+                                                    {"scenario-1": OPEN})
+                self.assertEqual((out, len(problems)), ({}, 1))
+        out, problems = probe.check_answers({"answers": [answer(actions=["One."] * 3)]},
+                                            {"scenario-1": OPEN})
+        self.assertEqual((list(out), problems), (["scenario-1"], []))
+
     def test_the_limits(self):
         c16, c17 = scenario(), scenario("C17", lines=LIMIT)
         for given, boundary, usable in [
@@ -369,6 +435,42 @@ class JudgeTest(unittest.TestCase):
                      "- C17, agree, tests: " + LIMIT):
             self.assertIn(text, shown[:shown.index("## Findings")])
 
+    def test_a_boundary_finding_quotes_the_line_that_states_it(self):
+        self.to_comparer(scenario(), scenario("C17", "A big change.", LIMIT), boundary=LIMIT)
+        self.a.compare(judged(outcome="agree"),
+                       judged("scenario-2", findings=[point("What is large", [LIMIT])]))
+        _, data, markdown = self.a.finish()
+        f, = data["findings"]
+        self.assertEqual((f["check"], f["locations"], f["probe"]["scenario"]),
+                         ("C17", [{"file": path_of("alpha"), "line": 7, "quote": LIMIT}],
+                          "A big change."))
+        self.assertIn("- C17, finding, tests: " + LIMIT, markdown)
+
+    def test_each_reader_keeps_its_own_answer(self):
+        self.a.write_scenarios(written("skill-1"))
+        self.a.next()
+        for n, action in enumerate(("Write a.md.", "Write b.md.", "Ask where."), 1):
+            self.a.reply("batch-1-reader-%d" % n, {"answers": [answer(action=action)]})
+        self.a.compare(judged())
+        _, data, markdown = self.a.finish()
+        self.assertEqual(data["findings"][0]["probe"]["answers"],
+                         ["Write a.md. Stops: Done.", "Write b.md. Stops: Done.",
+                          "Ask where. Stops: Done."])
+        for text in ("- Reader 1: Write a.md.", "- Reader 2: Write b.md.",
+                     "- Reader 3: Ask where."):
+            self.assertIn(text, markdown)
+
+    def test_a_skill_the_readers_failed_on_is_not_probed(self):
+        self.to_comparer()
+        self.a.reply("batch-1-reader-3", {})
+        self.assertEqual(self.a.next(), ["batch-1-reader-3-again"])
+        self.a.reply("batch-1-reader-3-again", {})
+        self.assertEqual(self.a.next(), [])
+        out, data, _ = self.a.finish()
+        self.assertEqual(out["unprobed"], [{"skill": path_of("alpha"),
+                                            "reason": probe.NO_ANSWERS}])
+        self.assertEqual(coverage(data)["C16"], ("skipped", "the replies could not be used"))
+
     def test_a_quoted_line_with_a_token_keeps_its_place(self):
         token = "ghp_" + "a" * 20
         self.a = Probe(self, {path_of("alpha"): BODY % ("alpha", OPEN + " " + token, LIMIT, LAST)})
@@ -386,7 +488,7 @@ class JudgeTest(unittest.TestCase):
             {"point": "The date", "reason": "Not given."}]))
         _, data, markdown = self.a.finish()
         self.assertEqual(data["findings"], [])
-        self.assertIn("no ambiguity found in 2 scenarios", markdown)
+        self.assertIn("no ambiguity found in 2 scenarios\n", markdown)
         self.assertIn("dismissed: The date (Not given.)", markdown)
         self.assertEqual(coverage(data)["C17"], ("skipped", "no skill states a boundary"))
 
@@ -438,13 +540,15 @@ class JudgeTest(unittest.TestCase):
                          [("C16", "agree"), ("C17", None)])
 
     def test_a_scenario_left_out_is_named_beside_a_judged_one(self):
-        self.to_comparer(scenario(), scenario(situation="Another."))
+        self.to_comparer(scenario(), scenario("C17", "A big change.", LIMIT), boundary=LIMIT)
         self.a.compare(judged(outcome="agree"))
         self.a.next()
         self.a.reply("batch-1-comparer-again", {})
         _, data, markdown = self.a.finish()
         self.assertEqual([s["outcome"] for s in self.a.entry(data)["scenarios"]], ["agree", None])
         self.assertIn("no ambiguity found in 1 scenario; 1 not judged", markdown)
+        self.assertEqual(coverage(data), {"C16": ("ran", None),
+                                          "C17": ("skipped", "the replies could not be used")})
 
     def test_a_valid_finding_survives_an_invalid_one_and_the_second_reply(self):
         self.to_comparer()
@@ -488,6 +592,23 @@ class JudgeTest(unittest.TestCase):
         self.a.reply("batch-1-reader-3-again", {})
         self.a.next()
         self.assertNotIn("scenario-2", self.a.prompt("batch-1-comparer").split("## Scenarios")[1])
+        self.a.reply("batch-1-comparer", {"scenarios": [judged(outcome="agree")]})
+        _, data, markdown = self.a.finish()
+        self.assertEqual([s["outcome"] for s in self.a.entry(data)["scenarios"]], ["agree", None])
+        self.assertIn("no ambiguity found in 1 scenario; 1 not judged", markdown)
+
+    def test_the_report_counts_the_assumptions_the_comparer_did_not_see(self):
+        self.a.write_scenarios(written("skill-1"))
+        good = {"line": OPEN, "chose": "notes.md", "other": "README.md"}
+        self.a.answer_all(answer(assumed=[good, dict(good, line="- " + OPEN),
+                                          dict(good, chose=""), dict(good, other="")]))
+        self.a.next()
+        shown = self.a.prompt("batch-1-comparer").split("## Scenarios")[1]
+        self.assertEqual((shown.count("README.md"), "left_out" in shown), (3, False))
+        self.a.compare(judged(outcome="agree"))
+        _, data, markdown = self.a.finish()
+        self.assertEqual([s["left_out"] for s in self.a.entry(data)["scenarios"]], [9])
+        self.assertIn("no ambiguity found in 1 scenario; 9 assumptions left out", markdown)
 
     def test_an_assumption_that_quotes_no_line_is_left_out(self):
         kept = {"line": OPEN, "chose": "notes.md", "other": "README.md"}
