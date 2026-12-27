@@ -2,11 +2,12 @@
 """The deterministic phases of /harness-keeper:audit, after inspection.py prepare and check.
 
 usage:
-  audit.py merge RUN
-      Merge lint's and inspect's findings of the run directory RUN, look up the open GitHub
-      issues that already carry findings, and write RUN/audit.json and RUN/findings.md (the
-      findings that can be filed, to be grouped into RUN/groups.json). Prints
-      {"findings", "fileable", "mode", "reason", "target"}.
+  audit.py merge RUN [PROBE_RUN]
+      Merge lint's and inspect's findings of the run directory RUN with those of the run
+      directory PROBE_RUN that probe.py prepare made, look up the open GitHub issues that
+      already carry findings, and write RUN/audit.json and RUN/findings.md (the findings that
+      can be filed, to be grouped into RUN/groups.json). Prints {"findings", "fileable",
+      "mode", "reason", "target"}.
   audit.py finish RUN
       Repair RUN/groups.json against the fileable findings, write one report under
       .claude/harness-keeper/reports/ and the issue drafts in <report stem>.issues/ beside it,
@@ -34,12 +35,12 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
 import inspection  # noqa: E402
+import probe  # noqa: E402
 import report  # noqa: E402
 from lint import fail  # noqa: E402
 from lint_checks.harness import LOCAL_FILES, git, load_json  # noqa: E402
 
-PROBE_CHECKS = ("C16", "C17")
-PROBE_REASON = "probe is not available in this version"
+NOT_PROBED = "probe did not run"
 ABLATE_REASON = "ablate is not available in this version"
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 BODY_MAX = 65536
@@ -173,13 +174,30 @@ def fileable(findings, carried, tracked, in_git):
     return out
 
 
-def merge(run):
+def _add_probe(draft, extras, root, probe_run):
+    if probe_run is None:
+        draft["coverage"] = draft["coverage"] + [
+            {"check": check, "status": "skipped", "reason": NOT_PROBED} for check in probe.CHECKS]
+        extras["unprobed"] = []
+        return
+    state, probed, more = probe.draft(probe_run)
+    if state["root"] != root:
+        raise inspection.UsageError("%s is a run on %s, not on %s"
+                                    % (probe_run, state["root"], root))
+    changed = sorted(set(extras["changed_files"]) | set(more["changed_files"]))
+    draft["findings"] = draft["findings"] + probed["findings"]
+    draft["coverage"] = draft["coverage"] + probed["coverage"]
+    draft["scope"] = dict(draft["scope"], changed_during_run=changed,
+                          probe=probed["scope"]["probe"])
+    extras.update(dropped=extras["dropped"] + more["dropped"], changed_files=changed,
+                  unprobed=more["unprobed"])
+
+
+def merge(run, probe_run=None):
     state, files, draft, extras = inspection.merge(run)
     draft["producer"] = "audit"
-    draft["coverage"] = draft["coverage"] + [
-        {"check": check, "status": "not_available", "reason": PROBE_REASON}
-        for check in PROBE_CHECKS]
     draft["scope"] = dict(draft["scope"], unavailable={"ablate": ABLATE_REASON})
+    _add_probe(draft, extras, state["root"], probe_run)
     problems, findings, _ = report.prepare(draft)
     if problems:
         raise report.InvalidDraft(problems)
@@ -323,12 +341,7 @@ def _finding_lines(f):
         if loc["quote"]:
             fence = _fence(loc["quote"])
             lines += [fence, loc["quote"], fence, ""]
-    s = f["suggestion"]
-    lines += ["- Evidence: %s" % _text(f["evidence"]),
-              "- Suggestion (%s): %s" % (s["action"], _text(s["detail"]))]
-    if s.get("reduction_rejected"):
-        lines.append("- Why not reduce: %s" % _text(s["reduction_rejected"]))
-    return lines + [""]
+    return lines + report.finding_details(f, _text) + [""]
 
 
 def issue_block(envelope, findings):
@@ -430,13 +443,17 @@ def finish(run):
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ("merge", "finish"):
-        return fail("usage: audit.py merge RUN | finish RUN")
-    command, path = argv
+    if not (len(argv) == 2 and argv[0] in ("merge", "finish")
+            or len(argv) == 3 and argv[0] == "merge"):
+        return fail("usage: audit.py merge RUN [PROBE_RUN] | finish RUN")
+    command, path = argv[:2]
+    probe_run = argv[2] if len(argv) == 3 else None
+    if probe_run is not None and not os.path.isabs(probe_run):
+        return fail("merge needs absolute paths, got %r" % probe_run)
 
     def action():
         if command == "merge":
-            inspection.emit(merge(path))
+            inspection.emit(merge(path, probe_run))
             return 0
         out, written, root = finish(path)
         return report.deliver(out, written, root, also=[issues_dir(written["json"])])

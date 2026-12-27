@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(script("scripts", "audit.py")))
 import audit  # noqa: E402
 import report  # noqa: E402
 from test_inspect import Run, finding  # noqa: E402
+from test_probe import OPEN, Probe, judged, path_of, point, skills, written  # noqa: E402
 
 AUDIT = script("scripts", "audit.py")
 CLAUDE = ("# Project\n\nAlways run the linter before you commit anything.\nNever commit.\n"
@@ -72,8 +73,8 @@ class Audit:
     def env(self):
         return self.p.env(FAKE_GH=self.gh.name, PATH=self.bin)
 
-    def call(self, command, status=0):
-        result = run(AUDIT, command, self.r.dir, cwd=self.p.root, env=self.env())
+    def call(self, command, status=0, more=()):
+        result = run(AUDIT, command, self.r.dir, *more, cwd=self.p.root, env=self.env())
         self.test.assertIn(result.returncode, status if isinstance(status, tuple) else (status,),
                            result.stderr)
         self.stderr = result.stderr
@@ -162,11 +163,11 @@ class FinishTest(unittest.TestCase):
         self.a.call("merge")
         self.reports = self.a.p.path(".claude/harness-keeper/reports")
 
-    def test_the_report_marks_probe_and_ablate_not_available(self):
+    def test_without_a_probe_run_its_checks_are_skipped(self):
         _, data = self.a.finish()
         self.assertEqual([(c["check"], c["status"]) for c in data["coverage"]
-                          if c["check"] in ("C16", "C17")],
-                         [("C16", "not_available"), ("C17", "not_available")])
+                          if c.get("reason") == audit.NOT_PROBED],
+                         [("C16", "skipped"), ("C17", "skipped")])
         self.assertEqual(data["scope"]["unavailable"], {"ablate": audit.ABLATE_REASON})
 
     def test_drafts_that_cannot_be_written_disable_filing_and_keep_the_report(self):
@@ -182,6 +183,54 @@ class FinishTest(unittest.TestCase):
             code = audit.main(["finish", self.a.r.dir])
         self.assertEqual(code, 2)
         self.assertEqual(os.listdir(self.reports), [])
+
+
+class ProbeRunTest(unittest.TestCase):
+    def setUp(self):
+        self.files = dict(skills("alpha"), **{"CLAUDE.md": CLAUDE})
+        self.probe = Probe(self, self.files)
+        self.probe.write_scenarios(written("skill-1"))
+        self.probe.answer_all()
+        self.probe.compare(judged(findings=[point(), point("Same lines")]))
+
+    def audit(self):
+        with mock.patch(__name__ + ".Project", return_value=self.probe.p):
+            return Audit(self, origin=None)
+
+    def test_its_findings_are_grouped_and_drafted_with_their_scenario(self):
+        a = self.audit()
+        a.reply(TABS)
+        self.assertEqual(a.call("merge", more=[self.probe.dir])["fileable"], 2)
+        self.assertIn("- Scenario: The user has a note.",
+                      read(os.path.join(a.r.dir, audit.FINDINGS)))
+        out, data = a.finish()
+        self.assertEqual({(c["check"], c["status"]) for c in data["coverage"]
+                          if c["check"] in ("C16", "C17")}, {("C16", "ran"), ("C17", "skipped")})
+        self.assertEqual(data["scope"]["probe"]["probed"][0]["skill"], path_of("alpha"))
+        self.assertEqual((out["unprobed"], out["dropped"]), ([], 1))
+        body = next(read(d["md"]) for d in out["drafts"] if d["findings"][0].startswith("C16"))
+        for text in ("- Scenario: The user has a note.", "- Reader 3: Write notes.md.", OPEN):
+            self.assertIn(text, body)
+
+    def test_files_changed_in_either_run_are_listed_once(self):
+        self.probe.p.write(path_of("alpha"), "Something else.\n")
+        a = self.audit()
+        a.p.write("CLAUDE.md", CLAUDE + "More.\n")
+        a.call("merge", more=[self.probe.dir])
+        a.p.write(path_of("alpha"), "Another thing.\n")
+        a.call("merge", more=[self.probe.dir])
+        out, data = a.finish()
+        both = [path_of("alpha"), "CLAUDE.md"]
+        self.assertEqual((out["changed_files"], data["scope"]["changed_during_run"]), (both, both))
+        self.assertEqual([u["skill"] for u in out["unprobed"]], [path_of("alpha")])
+
+    def test_a_run_on_another_project_or_a_relative_path_is_refused(self):
+        other = Audit(self, origin=None)
+        other.call("merge", status=2, more=[self.probe.dir])
+        self.assertIn("is a run on", other.stderr)
+        a = self.audit()
+        a.call("merge", status=2, more=[os.path.relpath(self.probe.dir, a.p.root)])
+        self.assertIn("absolute", a.stderr)
 
 
 class LookupTest(unittest.TestCase):
