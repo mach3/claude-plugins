@@ -120,15 +120,16 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py excerpts <run> <ID>...
 
 Launch one `spec-from-code:verifier` agent in the foreground. Its prompt holds `source_root`, the path of the draft, the IDs in `changed_items`, and the path `<run>/excerpts.txt`, not its text: a long copy loses lines. Do not add what you expect it to find.
 
-When it replies `CANNOT READ` for the draft or `excerpts.txt`, launch it again with the items' full text pasted in place of those two paths; start there for the second verifier below too. When it does for `source_root`, do its checks yourself, following its instructions in `${CLAUDE_PLUGIN_ROOT}/agents/verifier.md`. Do the same for each item it calls `unread`. Name in the report the items that had no independent check.
+Act on its reply as follows. Check an unsupported, unclear or missing point against the code first.
 
-Check each of its other points against the code before you act on it, then:
-
+- **`CANNOT READ` for the draft or `excerpts.txt`**: launch it again with the items' full text pasted in place of those two paths. Start there for the second verifier below too.
+- **`CANNOT READ` for `source_root`**: do its checks yourself, following its instructions in `${CLAUDE_PLUGIN_ROOT}/agents/verifier.md`.
+- **unread**: check the item yourself in the same way. When you cannot read its evidence either, treat it as unclear.
 - **unsupported**: correct the item. When it cannot be corrected, remove it if it is new in this draft, or add `Withdrawn:`.
 - **unclear**: put the open part into a `U` item, and cut the original down to what the code shows, or retire it as above when nothing is left.
 - **missing**: add the behavior.
 
-Run `check` again, run `excerpts` for only the items this changed, and send those to a new verifier in the same way, once. Treat what it still calls unsupported or unclear as unclear, without sending it a third time, and run `check` again.
+Run `check` again, run `excerpts` for only the items this changed, and send those to a new verifier in the same way. Act on its reply by the same list, except that an item it calls unsupported or gives no verdict is treated as unclear. Do not verify what this second round changes, and run `check` again. Name in the report the items that had no independent check, including those the second round added or changed.
 
 ## 7. Save
 
