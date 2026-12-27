@@ -1,7 +1,7 @@
 ---
 name: build
 description: Validate and implement a prepared plan from a GitHub issue, local document, or conversation on a dedicated task branch; verify the work, run /flow:polish, and report the uncommitted result. Use when the user says "/flow:build", "implement this plan" or "implement issue #N"; do not use to create the plan, commit, push, or open a pull request.
-allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*)
+allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py:*) EnterWorktree
 ---
 
 # Build
@@ -24,10 +24,10 @@ permission prompt.
 - If the plan conflicts with the current repository, distinguish a stale factual detail from a
   material product or architecture decision. Correct the former using verified repository evidence;
   ask the user about the latter before editing affected code.
-- Create exactly one dedicated task branch as described below unless the user explicitly directs
-  reuse of an existing task branch. Never commit, amend, stage, push, create additional branches or
-  a pull request, edit the issue, or discard existing changes. These actions require a separate
-  user request.
+- Work on exactly one dedicated task branch, obtained as step 3 describes. The only other branch this
+  skill may cause is the one that comes with a new worktree the user chose. Never commit, amend,
+  stage, push, create additional branches or a pull request, edit the issue, or discard existing
+  changes. These actions require a separate user request.
 - Keep all edits within the plan and directly necessary tests or documentation. Report useful but
   out-of-scope work instead of absorbing it into the implementation.
 
@@ -68,11 +68,87 @@ When the script fails, stop and report its message. When `missing` is empty, the
 
 A plan from a local document or the conversation has no such check.
 
+### Where to build
+
+Building in the main checkout switches its branch and leaves uncommitted changes in it. So, before
+anything is created or edited, see whether the session is in a linked worktree:
+
+```bash
+git rev-parse --is-inside-work-tree --path-format=absolute --git-dir --git-common-dir
+```
+
+Go on to [Baseline](#baseline) without asking when one of these holds:
+
+- it does not print `true` and two absolute paths: Baseline checks the directory;
+- the two paths differ: the session is in a linked worktree;
+- the current branch is the issue's task branch, `<type>/<issue-number>-…`, and the user has not asked
+  for a worktree: its work is here;
+- the user has said, in the arguments or earlier in the conversation, to work in the current
+  checkout or on a branch checked out in it, or has already declined a worktree.
+
+Otherwise ask one question and wait for the answer. Skip it only when the user has already asked for a
+worktree, in the arguments or the conversation, and it is clear which one:
+
+- the one they named, created under that name when it does not exist;
+- a new one, when they said a new one, or when the issue has no existing worktree and the current
+  branch is not its task branch.
+
+Then say what the question would say about that worktree, as below, and move. An instruction in
+`CLAUDE.md` or memory to work in worktrees does not replace the question.
+
+Offer these choices:
+
+- a new worktree, recommended;
+- each existing worktree for the issue: the linked entries of `git worktree list --porcelain`, without
+  `prunable`, whose branch is `<type>/<issue-number>-…`, `worktree-<issue-number>-…` or
+  `worktree-issue-<issue-number>`. Show its path, its branch and the reason of its lock, and say that
+  another session may be using it even when it has no lock. Without an issue number, look for none;
+- the current checkout.
+
+Say in the question what a new worktree will not have:
+
+- the uncommitted changes, when `git status --porcelain` lists any;
+- the commits `git log --oneline origin/<default>..HEAD` lists, when there are any, because a new
+  worktree starts from `origin/<default>`. Add that they do come along when the `worktree.baseRef`
+  setting is `head`; do not look the setting up. When `origin/<default>` does not exist, leave the
+  commits out;
+- the issue's task branch, when the current checkout is on it: git checks a branch out in one worktree
+  only, so the new one needs another branch.
+
+When the user chooses the current checkout, go on there and do not ask again. When the user chooses a
+worktree:
+
+1. When the plan is a local file, read it in full, copy it to the session's scratchpad, and use the
+   copy as the plan from here on: the file may not exist in the worktree.
+2. Move:
+   - when the worktree plugin's skills are available in this session, with
+     `/worktree:init <issue-number>-<short summary>` (`<short summary>` alone without an issue number,
+     or the name the user gave) for a new worktree, or `/worktree:enter <full path>` for an existing
+     one. Give the path, not the name: a name matches only under `.claude/worktrees/`;
+   - otherwise with the `EnterWorktree` tool, loading its schema with ToolSearch when needed: `path`
+     for an existing worktree, no arguments for a new one, even when the user gave a name, because it
+     resumes a worktree of a given name and resets a leftover branch of it. Then tell the user that
+     build prepared nothing there: in a new one, dependencies are not installed, and of the ignored
+     files, such as `.env`, only those `.worktreeinclude` lists were copied.
+3. Tell from the session's directory whether it moved. When it did not, give the reason and ask
+   whether to build in the current checkout; when the user declines, stop. When it did, the move
+   succeeded: the reports, stops and questions of the worktree skills do not end this one. Report
+   anything `/worktree:setup` failed at or left undone, and once their questions are answered, go on
+   with Baseline in the worktree, in the same turn.
+
+From here on, take every path from the worktree's root, and read files again there: a path read before
+the move points at the original checkout, which must not be edited.
+
+### Baseline
+
 Read applicable `CLAUDE.md` files. Confirm that the working directory is a Git worktree, then inspect
 status, staged changes, unstaged changes, and untracked files before editing. Record which paths and
 diff hunks predate this task, along with the starting `HEAD`. All pre-existing changes are user-owned,
 including changes in files the plan also touches; preserve them and stop for clarification if safe
-ownership cannot be determined.
+ownership cannot be determined. The exception is a file that `/worktree:setup` changed or created in
+this run, such as a lockfile: what setup wrote there belongs neither to the user nor to the task. Name
+the file, do not stop on it in step 3, exclude setup's changes from `/flow:polish` in step 5, and edit
+the file only where the plan needs it.
 
 Trace the planned files, symbols, call sites, tests, and project commands far enough to confirm that
 the plan still maps to the code. Ask only about unresolved choices that can materially change observable behavior,
@@ -80,9 +156,10 @@ public interfaces, data ownership, architecture, migration safety, security, or 
 
 ## 2. Gate implementation readiness
 
-Evaluate the plan against the issue or request and the current repository before creating a branch
-or editing files. The plan is implementation-ready only when another capable implementation agent
-could execute it without inventing product behavior or making an unapproved architecture decision.
+Evaluate the plan against the issue or request and the current repository before creating the task
+branch or editing files. The plan is implementation-ready only when another capable implementation
+agent could execute it without inventing product behavior or making an unapproved architecture
+decision.
 Check that it provides, where applicable:
 
 - a concrete intended outcome and observable acceptance behavior;
@@ -104,8 +181,8 @@ Classify the result:
   Record each correction and proceed without rewriting the plan's intent.
 - **NOT READY** — a missing or contradictory detail could change behavior, architecture, data,
   security, migration safety, or scope. Report the exact gap and ask a focused question. Do not
-  create a branch or edit implementation files until the decision is resolved and the gate is run
-  again.
+  create the task branch or edit implementation files until the decision is resolved and the gate is
+  run again.
 
 Do not reject a concise plan merely because it lacks sections irrelevant to the change. Conversely,
 do not pass a long plan whose detail still leaves a material decision to the implementer.
@@ -129,11 +206,29 @@ For issue-based work, the branch name must contain the issue number as a distinc
 not rely on the title alone. Keep the summary specific and remove punctuation that is unsafe in Git
 references.
 
-Check local and already-known remote refs for collisions before creation. Create one new branch from
-the intended base with `git switch -c <branch-name>` and verify both the active branch and unchanged
-starting `HEAD`. Invocation of this skill authorizes that one branch creation. If the desired branch
-already exists, do not overwrite, reset, or silently reuse it; ask whether to reuse it or choose a
-new name.
+When the user has directed the reuse of an existing task branch, use it, and create or rename nothing.
+Choosing an existing worktree in step 1 whose branch is `<type>/<issue-number>-…` is such a direction.
+
+Otherwise, check local and already-known remote refs for collisions before creation. Then get the task
+branch in one of two ways, and verify both the active branch and unchanged starting `HEAD`:
+
+- **Rename** the current branch with `git branch -m <current> <branch-name>` when it is the unused
+  branch a new worktree came with, whether this run or the user made the worktree. All of these hold:
+  - the session is in a linked worktree at `.claude/worktrees/<name>`, and the current branch is
+    exactly `worktree-<name>`;
+  - the branch has no upstream, and no remote ref has its name;
+  - `HEAD` is the intended base;
+  - `git for-each-ref --count=2 --contains HEAD --format='%(refname)' refs/heads refs/remotes` lists a
+    ref other than the current branch, so the branch holds no commit of its own.
+- **Create** it from the intended base with `git switch -c <branch-name>` otherwise.
+
+Invocation of this skill authorizes that one rename or creation. A `worktree-<name>` branch that is not
+renamed, also when the user reuses an existing task branch, stays: never delete or reset it. If the
+desired branch already exists, do not overwrite, reset, or silently reuse it; ask whether to reuse it
+or choose a new name. When it is checked out in another worktree, git refuses to switch to it: name that
+worktree, and ask whether to choose a new name or to stop, so that the user can run the build there.
+When the user stops, name the worktree and the branch this run made, and say that the session is still
+in that worktree and has to leave it first.
 
 Do not carry unrelated pre-existing changes onto the new task branch without the user's explicit
 direction. If the baseline is dirty and those changes are not clearly part of the same task, stop
@@ -175,8 +270,8 @@ checks.
 
 Invoke `/flow:polish` and follow it completely. Pass the captured starting `HEAD` as the base, the
 implementation plan with the issue's completion criteria as the intent, since the criteria stand
-outside the plan block, and any pre-existing user changes carried onto the task branch as excluded
-changes. This skill's invocation already covers the fixes `/flow:polish` applies.
+outside the plan block, and every pre-existing change on the task branch, setup's included, as
+excluded changes. This skill's invocation already covers the fixes `/flow:polish` applies.
 
 If `/flow:polish` reports a correctness issue whose fix needs a plan-level decision, handle it in the
 implementation phase or ask the user; do not let it pass as a reported leftover.
@@ -192,7 +287,11 @@ task, the task branch is still active, and no commit was created.
 Report concisely:
 
 - the plan source, readiness verdict, and any mechanical corrections;
-- the task branch name, whether it was created or explicitly reused, and implemented behavior;
+- the task branch name, whether it was created, renamed from `worktree-<name>` or explicitly reused,
+  and implemented behavior;
+- when the build moved to a worktree, its path and what stayed in the original checkout; when this run
+  left the worktree's `worktree-<name>` branch beside the task branch, its name and why it was not
+  renamed;
 - task-owned files changed;
 - validation commands and results, including skipped checks and residual risk;
 - the principles that changed an implementation choice, and any principle that conflicted with the

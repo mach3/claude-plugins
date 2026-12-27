@@ -59,6 +59,8 @@ Investigates an issue and the code, asks you about the decisions it cannot make 
 
 Implements the plan from an issue (or a document or the conversation) on a new task branch, checks it, runs `/flow:polish`, and leaves the result uncommitted for you to review.
 
+When it starts outside a linked worktree, it first asks once whether to move into one, so that your main checkout keeps its branch and files. It offers a new worktree, any existing one for the issue, and the current checkout, and names the uncommitted changes, and the commits not on the remote default branch, that a new worktree would not have. It does not ask when you have already said where to work, or when the checkout is already on the issue's task branch and you have not asked for a worktree; when you asked for one and it is not clear which, it asks. It moves with the [worktree](../worktree) plugin when that is installed, and otherwise with Claude Code's own `EnterWorktree` tool, which installs nothing and copies only the ignored files that `.worktreeinclude` lists. The unused `worktree-<name>` branch that comes with a new worktree is renamed to the task branch; when it cannot be, it is kept and the report names it.
+
 #### `/flow:polish`
 
 The quality pass after implementing: a static scan (fallow, where the project uses it), `/simplify`, `/flow:comment-optimize`, `/flow:test-essentials`, `/flow:principles review`, and `/code-review`. Which steps run is decided by the kinds of the changed lines that `scripts/scope.py` reports, so a comment-only change skips the steps that have nothing to check, and the report names the kinds behind each skip. It verifies each finding before fixing it, and leaves the result uncommitted.
