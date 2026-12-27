@@ -1,6 +1,6 @@
 ---
 name: gate
-description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, FIX FIRST, or BLOCKED with the next action for each must and want item. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:pr or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
+description: Judge whether an open GitHub pull request is ready to merge, read-only; check its GitHub state (conflicts, checks, reviews when the repository requires them, unresolved threads), check the pushed code against the linked issue's completion criteria, recorded decisions, and scope with a fresh-context subagent, and report READY, FIX FIRST, or BLOCKED with the next action for each must and want item. Use when the user says "/flow:gate", "can this PR be merged", or asks for a final pre-merge check, for example after /flow:review or /flow:revise; do not use to fix code, reply to or resolve threads, edit bodies, push, or merge.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_sync.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*)
 ---
 
@@ -236,8 +236,8 @@ and `/flow:revise` updates them; they follow this section.
     left out because only a live run or reading can check it: a plain bullet in the verification
     section says how it was checked or that it was not, unless a criterion's entry there already does;
   - limits the agent accepted that neither the user, the issue nor its plan decided;
-  - a **pending decision**: one the user has made that needs a change to the code or tests not made
-    yet. Its text records the decision and that the change is pending.
+  - a **pending decision**: one the user has made that needs a change to the code, the tests or an
+    issue body not made yet. Its text records the decision and that the change is pending.
 
 Anything else the user, the issue or its plan has decided, scope exclusions included, goes in neither
 section; it belongs in `Design Decisions`. A skill that writes an item and cannot tell whether it belongs in

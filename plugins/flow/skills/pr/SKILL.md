@@ -132,10 +132,4 @@ Pass only metadata that appeared in the approved draft. Do not add labels, revie
 
 If creation fails, report the error without altering the approved content. If it is unclear whether creation succeeded, check `gh pr view` before retrying so a duplicate is not opened.
 
-On success, report the pull request URL and number, any step skipped in step 1, and the next step. Take the next step from the stage:
-
-```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/stage.py --repo <owner/repo> --default-branch <default>
-```
-
-When its `need` is not empty, fetch every entry in the same turn, each into its own file in the session's scratchpad, with `curl -sSL --fail-with-body -H "Authorization: Bearer $(gh auth token)" -o <file> "<url>"`, then run it again adding `<flag> <file>` for each entry. When `curl` or the script fails here, report the failure as the next step being unknown. Report the stage and its `next`, normally `pr_open` → `/flow:gate`. When the stage is `uncommitted` because the tree was dirty (a skipped `commit`, or changes that are not this work's), report instead that the pull request is open and the next step is `/flow:gate`, and note the uncommitted changes separately. Then stop.
+On success, report the pull request URL and number, any step skipped in step 1, and any uncommitted changes step 1 found, on their own. Name `/flow:review <number>` as the next step, with the number of the pull request just opened, and `/flow:gate` as the one after it. Then stop.

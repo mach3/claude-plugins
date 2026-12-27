@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review a GitHub pull request from a reader's point of view with flow's review assets, read-only on GitHub; fresh-context subagents run /flow:principles review, the built-in /code-review, /flow:comment-optimize's comment criteria and /flow:test-essentials' test criteria on the pull request, plus an intent-fit check against its body and linked issues, with scope.py's line kinds deciding which of them run; the parent verifies every finding against the code at the pull request's head, and the terminal report sorts the findings into must, should, nit, question and good point, each with file, line and evidence. Works on someone else's pull request, or on your own without the conversation that wrote it. Use when the user says "/flow:review <PR>", "review this PR", "review this pull request as a reviewer would" or "give me a third-party review"; do not use to draft or post review comments, approve, request changes, resolve threads, fix code, push, or merge. For merge readiness use /flow:gate; for a defect-only adversarial review use /flow:redteam.
+description: Review a GitHub pull request from a reader's point of view with flow's review assets, posting nothing to GitHub but one record of a review of your own pull request that had no finding, after explicit approval; fresh-context subagents run /flow:principles review, the built-in /code-review, /flow:comment-optimize's comment criteria and /flow:test-essentials' test criteria on the pull request, plus an intent-fit check against its body and linked issues, with scope.py's line kinds deciding which of them run; the parent verifies every finding against the code at the pull request's head, and the terminal report sorts the findings into must, should, nit, question and good point, each with file, line and evidence, and on your own open pull request names the next step. Works on someone else's pull request, or on your own without the conversation that wrote it. Use when the user says "/flow:review <PR>", "review this PR", "review this pull request as a reviewer would" or "give me a third-party review"; do not use to draft or post review comments, approve, request changes, resolve threads, fix code, push, or merge. For merge readiness use /flow:gate; for a defect-only adversarial review use /flow:redteam.
 allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/issue_body.py:*) Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope.py:*)
 ---
 
@@ -8,7 +8,8 @@ allowed-tools: Bash(python3 ${CLAUDE_PLUGIN_ROOT}/scripts/branch_ids.py:*) Bash(
 
 Review a pull request the way a reader who did not write it would, with the review assets
 `/flow:polish` runs on your own work. Report what should change, what is unclear, and what is worth
-keeping. Replies, review comments and fixes belong to the user.
+keeping. Replies, review comments and fixes belong to the user. On the user's own open pull request,
+the report also names the next step.
 
 Run each `python3` script command in this skill exactly as written, as a Bash call of its own, with no
 variables, `&&`, `;`, pipes or redirection: the plugin's hook lets only that form run without a
@@ -16,9 +17,11 @@ permission prompt.
 
 ## Boundaries
 
-- Read-only on GitHub. Never comment, review, approve, request changes, react, resolve threads, or
-  edit the pull request or an issue.
-- Draft no review comment text. The output is the report in the terminal.
+- Post one thing to GitHub at most: the record of a review with no finding, as
+  [Review record](#review-record) says, after the user approves its full text. Never post another
+  comment, review, approve, request changes, react, resolve threads, or edit the pull request or an
+  issue.
+- Draft no review comment text. The output is the report in the terminal, and that record.
 - Never check out, commit, stage, push, or modify the working tree. The only local change is
   fetching the pull request's commits into `FETCH_HEAD` (step 2).
 - Run nothing from the pull request: no tests, formatter, static checks or build. CI's results stand
@@ -341,5 +344,78 @@ Write the report in the conversation's language:
 - that the subagents may have received background from the platform (conversation excerpts,
   `CLAUDE.md`, memory) that this skill does not control, so the review is independent of this
   conversation only as far as the prompts are;
-- confirmation that nothing was posted to GitHub and nothing changed locally besides `FETCH_HEAD`,
-  naming the remote fetched from when step 2 fetched.
+- confirmation that nothing has been posted to GitHub and nothing changed locally besides
+  `FETCH_HEAD`, naming the remote fetched from when step 2 fetched.
+
+End with the next step when the **own** condition of [Review record](#review-record) holds.
+Otherwise name no next step and post nothing; when its `gh api user` call fails, do the same and say
+so. Take the first that applies; only the third drafts the record here:
+
+1. **A finding to handle**, as [Review record](#review-record) defines it, in this report or in an
+   earlier one on this pull request in this conversation that is not handled yet → `/flow:revise`, in
+   this same conversation, because the findings are recorded nowhere else. When the pull request's
+   head branch is not checked out, say to switch to it first.
+2. **A unit not run** after its relaunch → `/flow:review <number>` again.
+3. **Otherwise** → `/flow:gate <number>`. When the **new** condition there holds, show the full
+   text of the record with it and ask for approval to post it. Once posted, report its URL. When the
+   user declines, or the lookup for that condition fails, the next step stays the same.
+
+## Review record
+
+The record says on the pull request that a review ran and what it changed. It is one comment.
+`/flow:revise` and `/flow:next` follow this section.
+
+- A **finding to handle** is a `must`, `should`, `nit` or `question` finding, `verified` or not.
+  `/flow:revise` posts the record of a review that has one, and this skill that of a review without.
+- A report is **handled** once a `/flow:revise` run in the same conversation has reached its step 6
+  with it, whether or not the record was posted. A later report does not replace an earlier one that
+  is not handled: a second review can miss what the first one found.
+
+```markdown
+<!-- flow:review <headRefOid> -->
+<one sentence: `/flow:review` ran on <short SHA>, and the result>
+
+- <the finding> — <what was changed, and where>
+```
+
+- **First line**: the marker, with the full SHA of the reviewed head.
+- **Result**: one of three: there was no finding; no change was made; or what changed is listed
+  below, with changes to the code in the commits after the reviewed one unless a bullet names another.
+- **Bullets**: one per finding that led to a change to the code, the tests, the pull request body or
+  the issue body. Leave out every other finding, such as one that was declined or a question that was
+  only answered. With no such finding, there are no bullets. When the reviewed commit or one
+  before it already holds the fix, which an earlier report can lead to, the bullet names that commit.
+- **Units not run**: when a unit did not run after its relaunch, name it in a sentence after the
+  result. A unit the step table skipped counts as run.
+- **Wording**: in the language of the pull request, for readers outside this conversation: no
+  personal names, local paths or secrets.
+
+**Finding records.** This prints the body of every record on a pull request, oldest first, so the
+last one is the newest:
+
+```bash
+gh pr view <number> --repo <owner/repo> --json author,comments -q '.author.login as $a | .comments[] | select(.author.login == $a) | .body | select(startswith("<!-- flow:review "))'
+```
+
+Only comments by the pull request's author count. A successful call that prints no record, whatever
+else `gh` prints, means that no review is recorded, not that none ran. A failed call says nothing
+about it.
+
+**Next step from the record.** With a record, it is `/flow:gate`. With none, or when the call failed,
+it is `/flow:review <number>`, and then `/flow:gate`; say which of the two it was.
+
+**Posting.** Post only when all of these hold:
+
+- **own**: the pull request is open, and its author is the login `gh api user -q .login` prints;
+- **approved**: the user has approved the full text;
+- **new**: no record for the same reviewed commit exists yet, or the text lists a change that none of
+  them lists, or the newest of them names a unit that did not run and this review ran.
+
+Look the records up for **new** before drafting. When that lookup fails, **new** holds only for a text
+that lists a change; say with it that an earlier record of it could not be ruled out. For any other
+text, draft no record, and say why.
+
+Write the text to a file in the session's scratchpad and post it with
+`gh pr comment <number> --repo <owner/repo> --body-file <path>`. When it is unclear whether it was
+posted, look for the same text among the records before trying again. When the command is refused, give
+the user the command.

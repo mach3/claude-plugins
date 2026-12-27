@@ -185,7 +185,7 @@ class StageTest(unittest.TestCase):
         self.push()
         r = self.stage("--pulls-file", self.pulls(self.pr(number=12, state="closed"),
                                                   self.pr(number=9)))
-        self.assert_stage(r, "pr_open", {"kind": "skill", "command": "/flow:gate"})
+        self.assert_stage(r, "pr_open", {"kind": "skill", "command": "/flow:review 9"})
         self.assertEqual(r["facts"]["pr"], {"number": 9, "state": "open",
                                             "url": "https://github.com/o/r/pull/9"})
 

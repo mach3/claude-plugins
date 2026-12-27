@@ -15,19 +15,19 @@ Requires `git` and Python 3.9 or later (standard library only). Some skills also
 
 ### From issue to pull request
 
-Seven skills carry a piece of work from an issue to a pull request that is ready to merge. Each one stops for your approval before anything leaves your machine: filing an issue, editing an issue body, or opening a pull request.
+Eight skills carry a piece of work from an issue to a pull request that is ready to merge. Each one stops for your approval before anything leaves your machine: filing an issue, editing an issue or pull request body, opening a pull request, or posting the record of a review.
 
 ```
-/flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:revise (runs /flow:polish) → /flow:gate
+/flow:issue → /flow:plan → /flow:build (runs /flow:polish) → /flow:pr → /flow:review → /flow:revise (runs /flow:polish) → /flow:gate
 ```
 
-`/flow:next` tells you where the work stands and which of them to run next.
+`/flow:next` tells you where the work stands and which of them to run next. When `/flow:review` finds nothing to handle, skip `/flow:revise`. [`/flow:review`](#flowreview) also works outside this flow, on someone else's pull request.
 
 They read issues written with either English headings (Summary, Changes, Completion criteria, …) or Japanese ones (概要, 対応内容, 完了条件, …), and the implementation plan inside the `<!-- implementation-plan:start -->` and `<!-- implementation-plan:end -->` markers.
 
 #### `/flow:next`
 
-Reads, without changing anything, where the work stands: the branch, the linked issue and its plan, uncommitted changes, unpushed commits, and the branch's pull request. It reports the stage and the next step, with the reason in one line: a `/flow:` command, or a step you do by hand, such as pushing. Pass an issue number (`/flow:next 23`) when the branch name does not name the issue. For an open pull request it names `/flow:gate`, which judges checks, reviews and threads and gives the next step for each must and want item. It never runs the next skill.
+Reads, without changing anything, where the work stands: the branch, the linked issue and its plan, uncommitted changes, unpushed commits, and the branch's pull request. It reports the stage and the next step, with the reason in one line: a `/flow:` command, or a step you do by hand, such as pushing. Pass an issue number (`/flow:next 23`) when the branch name does not name the issue. For an open pull request it looks for the record of a review: without one it says that none is recorded and names `/flow:review`, and with one it names `/flow:gate`, which judges checks, reviews and threads and gives the next step for each must and want item. When the conversation holds a review whose findings are not handled yet, it names `/flow:revise`. It never runs the next skill.
 
 #### Order checks
 
@@ -45,7 +45,7 @@ Reads, without changing anything, where the work stands: the branch, the linked 
 | `/flow:revise` | unpushed commits | yes |
 | `/flow:revise` | the branch is not on origin, or is behind or diverged from it | no |
 
-To skip a step that can be skipped, say so explicitly, in the arguments, earlier in the conversation, or in reply to the stop; the skill then names the skipped step in its report. A step the skill cannot work without stops it even then. When they finish, the same three skills end their report with the stage and the next step, so you do not need `/flow:next` after each of them.
+To skip a step that can be skipped, say so explicitly, in the arguments, earlier in the conversation, or in reply to the stop; the skill then names the skipped step in its report. A step the skill cannot work without stops it even then. When they finish, the same three skills end their report with the next step (`/flow:pr` names `/flow:review`, and `/flow:gate` after it), so you do not need `/flow:next` after each of them.
 
 #### `/flow:issue`
 
@@ -67,11 +67,11 @@ The quality pass after implementing: a static scan (fallow, where the project us
 
 #### `/flow:pr`
 
-Drafts a pull request from the branch's commits, its diff, the linked issue and the conversation, including why the changes were made. It checks the issue's completion criteria against what was verified, writes a criterion verified by a live check in this session as a record that `/flow:gate` can count, lists places to look at closely under Review Points, the `/flow:polish` fixes no review has seen among them, and whatever still needs a decision under Open Items, and opens the pull request after you approve the exact draft. It never pushes.
+Drafts a pull request from the branch's commits, its diff, the linked issue and the conversation, including why the changes were made. It checks the issue's completion criteria against what was verified, writes a criterion verified by a live check in this session as a record that `/flow:gate` can count, lists places to look at closely under Review Points, the `/flow:polish` fixes no review has seen among them, and whatever still needs a decision under Open Items, and opens the pull request after you approve the exact draft. It then names `/flow:review` with the new pull request's number as the next step. It never pushes.
 
 #### `/flow:revise`
 
-Collects the open review threads and comments, checks each against the code, and proposes a triage (fix, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say, or when that `/flow:polish` run leaves fixes no review has seen, findings that need a decision, untested behaviors or cases only a live run or reading can check. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. It never replies to or resolves a thread.
+Collects the open review threads and comments, and the findings of a `/flow:review` run in the same conversation, checks each against the code, and proposes a triage (fix, body edit, decline, out of scope, answer only). After you approve the triage, it makes the fixes in the working tree, runs `/flow:polish` on them, and proposes updates to the pull request and issue bodies when the fixes change what they say, or when that `/flow:polish` run leaves fixes no review has seen, findings that need a decision, untested behaviors or cases only a live run or reading can check. It also records a live check you report after the pull request is open, and moves an Open Items item you have decided to Design Decisions, or one you call only a place to look at to Review Points; with nothing to fix, it only proposes those body updates. For a review from `/flow:review`, it also drafts the record: one pull request comment that names the reviewed commit and lists only the findings that led to a change. It posts the record after you approve it together with the body updates, before you push the fixes. That is its only comment; it never replies to or resolves a thread.
 
 #### `/flow:gate`
 
@@ -125,7 +125,11 @@ Adversarial review of code, a diff, a pull request, a document or a design. It p
 
 Reviews a pull request the way a reader who did not write it would, with the review assets `/flow:polish` runs on your own work: `/flow:principles review`, `/code-review`, the comment criteria of `/flow:comment-optimize` and the test criteria of `/flow:test-essentials`, plus a check of the diff against the pull request body and its linked issues (intent fit). Each runs in its own subagent, all in parallel, and `scripts/scope.py --head` decides which of them run from the kinds of the pull request's changed lines, as in `/flow:polish`. The skill checks every finding against the code at the pull request's head, and the report sorts the findings into must, should, nit, question and good point, each with file, line and evidence.
 
-Nothing is checked out and nothing from the pull request runs: `/simplify`, fallow, the formatter, static checks and tests are named as not run, and the report shows the CI results instead. When the pull request's commits are not local, it fetches them into `FETCH_HEAD`. The subagents get only the pull request, the issues and git commands; the report says that the platform may still give them background the skill does not control. It drafts no review comments and posts nothing to GitHub. Unlike `/flow:redteam`, it also reports questions and good points; unlike `/flow:gate`, it judges the code, not whether the pull request can be merged.
+Nothing is checked out and nothing from the pull request runs: `/simplify`, fallow, the formatter, static checks and tests are named as not run, and the report shows the CI results instead. When the pull request's commits are not local, it fetches them into `FETCH_HEAD`. The subagents get only the pull request, the issues and git commands; the report says that the platform may still give them background the skill does not control. It drafts no review comments.
+
+On your own open pull request, the report ends with the next step: `/flow:revise`, in the same conversation, when there is a must, should, nit or question finding, and `/flow:gate` when there is none; when there is none but a review unit could not run, it names `/flow:review` again. Together with `/flow:gate` it also drafts the record of the review, one comment saying that there was no finding, and posts it after you approve it. That record is the only thing it posts, and never on someone else's pull request.
+
+Unlike `/flow:redteam`, it also reports questions and good points; unlike `/flow:gate`, it judges the code, not whether the pull request can be merged.
 
 ### `/flow:test-essentials`
 
