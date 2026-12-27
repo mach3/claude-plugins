@@ -17,10 +17,10 @@ usage:
   apply.py verify RUN N...
       After the edits for the approved fixes N (numbered from 1), judge their findings again.
       Prints {"findings": [{"id", "fix", "status", "reason"}], "new", "uncovered",
-      "outside_plan", "broken", "judge"}; broken names the files of the approved fixes that
-      do not parse now, except those that already did not at prepare. While judge is not null, an
-      inspector still has to answer the prompt it names; run the same command again once its
-      reply is at the result path.
+      "outside_plan", "broken", "judges"}; broken names the files of the approved fixes that
+      do not parse now, except those that already did not at prepare. Each of judges, {"agent",
+      "prompt", "result"}, is an agent that still has to answer; run the same command again once
+      every reply is at its result path, until judges is empty.
 
 Exit codes: 0, or 2 when the command could not run, with the cause on stderr. Problems in
 plan.json and findings that remain are results, not failures.
@@ -45,20 +45,23 @@ import tempfile  # noqa: E402
 
 import audit  # noqa: E402
 import inspection  # noqa: E402
+import probe  # noqa: E402
 import report  # noqa: E402
 from inspection import UsageError  # noqa: E402
 from lint import build_draft, fail, project_root  # noqa: E402
 from lint_checks import REGISTRY  # noqa: E402
 from lint_checks.harness import (AGENT, COMMAND, EXCLUDED_DIRS, POSITION_CHECKS,  # noqa: E402
                                  READ_AS_TEXT, SETTINGS, SKILL, Harness, Skip, git, inside,
-                                 is_harness, is_utf8, load_json, ls_files, without_positions)
+                                 is_harness, load_json, ls_files, without_positions)
 from lint_checks.mcp import SECRET_FILES, m1_server_active, unchecked_for_secrets  # noqa: E402
+from report import write_whole  # noqa: E402
 
 STATUSES = ("holds", "changed", "stale", "unchecked", "manual", "unjudged", "ablate", "invalid")
 APPLICABLE = ("holds", "changed")
 KEY_CHECKS = POSITION_CHECKS + ("M3",)
 HELD_SECRET = "held a literal secret when this was found; run audit again for its other problems"
-LINT_CHECKS = frozenset(name for name, _ in REGISTRY)
+CHECKS_BY_SOURCE = {"lint": frozenset(name for name, _ in REGISTRY),
+                    "inspect": frozenset(inspection.SEVERITY), "probe": frozenset(probe.CHECKS)}
 # File systems may ignore case, so .claude/Settings.json can be opened as settings.json.
 GRANTING = [re.compile(p, re.IGNORECASE) for p in
             ["^%s$" % re.escape(rel) for rel in (".mcp.json",) + SETTINGS]
@@ -71,22 +74,12 @@ BACKUP = "backup"
 BACKUP_DIR = re.compile(r"^backup(?:-([0-9]+))?$")
 FINDINGS = "findings.md"
 NOT_GROUPED = "Not grouped"
-
-
-def _write(path, text):
-    """Whole or not at all, so that an interrupted run never leaves half a file for the next."""
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+REREADS = "rereads.json"
+INSPECTOR = "harness-keeper:inspector"
 
 
 def _write_json(path, value):
-    _write(path, json.dumps(value, ensure_ascii=False))
+    write_whole(path, json.dumps(value, ensure_ascii=False))
 
 
 def _read_json(path, what):
@@ -213,15 +206,18 @@ def _untrusted(raw, where, harness, files):
     if raw.get("id") != report.finding_id(raw):
         return ["%s.id: does not match the finding" % where]
     check, source = raw["check"], raw["source"]
-    if not ((source == "lint" and check in LINT_CHECKS)
-            or (source == "inspect" and check in inspection.SEVERITY)):
+    if check not in CHECKS_BY_SOURCE.get(source, ()):
         return ["%s: %s does not report %s" % (where, source, check)]
     kind = "code" if check in inspection.CODE_CHECKS else "file"
     for rel in report.finding_files(raw):
         if os.path.lexists(harness.abs(rel)) and not files.allowed(rel, kind):
             return ["%s: %s is not a file %s may report on" % (where, rel, check)]
-    if source == "inspect" and any(len("".join(loc["quote"].split())) < inspection.MIN_QUOTE_CHARS
-                                   for loc in raw["locations"]):
+        if source == "probe" and not SKILL.search(rel):
+            return ["%s: %s is not a skill" % (where, rel)]
+    if source == "probe" and len(report.finding_files(raw)) != 1:
+        return ["%s: a probe finding is about one skill" % where]
+    if source != "lint" and any(len("".join(loc["quote"].split())) < inspection.MIN_QUOTE_CHARS
+                                for loc in raw["locations"]):
         return ["%s: a quote is too short to find its place" % where]
     return []
 
@@ -327,7 +323,7 @@ def _without_values(problems):
 
 def classify(raw_findings, harness, fresh, coverage, guarded, complete):
     """One record per finding that is shown or cannot be used. finding is set only when it can be
-    applied, and gone holds the locations whose quote is no longer there. inspect's own words
+    applied, and gone holds the locations whose quote is no longer there. A judge's own words
     can hold the secret of a file that is guarded, or that was when they were written (the
     source has an M3 finding on it), so they are left out, and the record is private. An invalid
     finding is private when there is any such file, since nobody checked what it is about, or
@@ -348,7 +344,8 @@ def classify(raw_findings, harness, fresh, coverage, guarded, complete):
         fid = raw.get("id") if isinstance(raw, dict) else None
         known = isinstance(fid, str) and audit.FINDING_ID.match(fid)
         check = raw.get("check") if isinstance(raw, dict) else None
-        may_be_secret = check not in list(LINT_CHECKS - {"M3"}) + list(inspection.SEVERITY)
+        may_be_secret = check == "M3" or not any(
+            check in list(checks) for checks in CHECKS_BY_SOURCE.values())
         private = may_be_secret or bool(held or guarded)
         records.append({"id": fid if known else where, "check": None, "source": None, "files": [],
                         "title": None, "status": "invalid",
@@ -453,7 +450,7 @@ def prepare(parent, source, cwd=None):
         "lint": [_brief(f, harness, guarded) for f in fresh], "coverage": coverage,
         "guarded": guarded, "unparsed": _unparsed(harness)})
     path = os.path.join(run, FINDINGS)
-    _write(path, _render(records, groups))
+    write_whole(path, _render(records, groups))
     return {"run": run, "source": described, "findings": path,
             "applicable": [r["id"] for r in records if r["status"] in APPLICABLE],
             "guarded": guarded,
@@ -583,7 +580,7 @@ def _grants(rel):
 
 def _dangling_links(harness):
     return [rel for rel in harness.candidates()
-            if is_harness(rel, harness.in_git) and is_utf8(rel) and not harness.exists(rel)
+            if is_harness(rel, harness.in_git) and report.is_utf8(rel) and not harness.exists(rel)
             and os.path.islink(harness.abs(rel))]
 
 
@@ -665,7 +662,7 @@ def _watched(harness):
     if harness.in_git:
         out.update(rel for rel in ls_files(harness.root, "--modified", "--others",
                                            "--exclude-standard")
-                   if is_utf8(rel))
+                   if report.is_utf8(rel))
     return out
 
 
@@ -812,7 +809,7 @@ def _recheck_prompt(harness, records, files):
     return "\n".join(lines)
 
 
-def _verdicts(path, records):
+def _verdicts(path, records, judge):
     reply = load_json(path)
     items = reply.get("verdicts") if reply else None
     by_id = collections.defaultdict(list)
@@ -826,7 +823,7 @@ def _verdicts(path, records):
                 and report.is_text(given[0].get("reason")):
             out[r["id"]] = given[0]["verdict"], report.one_line(given[0]["reason"])
         else:
-            out[r["id"]] = "unchecked", "the inspector gave no usable verdict"
+            out[r["id"]] = "unchecked", "the %s gave no usable verdict" % judge
     return out
 
 
@@ -839,7 +836,7 @@ def _judge_inspect(run, numbers, planned, records, harness, guarded):
         else:
             open_records.append(r)
     if not open_records:
-        return out, None
+        return out, []
     named = planned | {rel for r in open_records for rel in r["files"]}
     # A second round must not read the first round's reply.
     key = json.dumps([numbers, [(rel, inspection.sha256(harness.abs(rel)))
@@ -847,12 +844,132 @@ def _judge_inspect(run, numbers, planned, records, harness, guarded):
     stem = os.path.join(run, "recheck-" + hashlib.sha256(key.encode("utf-8")).hexdigest()[:12])
     result = stem + ".result.json"
     if os.path.exists(result):
-        out.update(_verdicts(result, open_records))
-        return out, None
+        out.update(_verdicts(result, open_records, "inspector"))
+        return out, []
     files = [rel for rel in harness.files if not _guards(harness, guarded, [rel])]
-    _write(stem + ".prompt.md", _recheck_prompt(harness, open_records, files))
+    write_whole(stem + ".prompt.md", _recheck_prompt(harness, open_records, files))
     out.update((r["id"], ("pending", "an inspector has to judge it")) for r in open_records)
-    return out, {"prompt": stem + ".prompt.md", "result": result}
+    return out, [{"agent": INSPECTOR, "prompt": stem + ".prompt.md", "result": result}]
+
+
+def _reread(run, number, name):
+    unit = probe.unit(run, "reread-%d-%s" % (number, name))
+    return {"agent": probe.AGENT, "prompt": unit["prompt"], "result": unit["result"]}
+
+
+def _absorb(run, state):
+    waiting = []
+    for ask in state["asks"]:
+        units = [_reread(run, ask["number"], name) for name in ask["names"]]
+        if not all(os.path.exists(u["result"]) for u in units):
+            waiting.append(ask)
+        elif "copies" in ask:
+            texts = {sid: probe.skill_text(os.path.join(run, copy))
+                     for sid, copy in ask["copies"].items()}
+            given = [probe.check_answers(load_json(u["result"]), texts)[0] for u in units]
+            for sid, key in ask["keys"].items():
+                usable = all(sid in answers for answers in given)
+                state["answers"][key] = [answers[sid] for answers in given] if usable else None
+        else:
+            found = _verdicts(units[0]["result"], [{"id": fid} for fid in ask["keys"]], "comparer")
+            state["verdicts"].update((ask["keys"][fid], v) for fid, v in found.items())
+    state["asks"] = waiting
+
+
+def _ask_readers(run, state, records, harness, answer_keys):
+    by_skill = collections.defaultdict(list)
+    for r in records:
+        by_skill[r["files"][0]].append(r)
+    skills = sorted(by_skill)
+    for i in range(0, len(skills), probe.BATCH_SKILLS):
+        state["number"] += 1
+        number, scenarios, paths = state["number"], [], {}
+        ask = {"number": number, "keys": {}, "copies": {},
+               "names": ["reader-%d" % n for n in range(1, report.READERS + 1)]}
+        for n, rel in enumerate(skills[i:i + probe.BATCH_SKILLS], 1):
+            key, copy = "skill-%d" % n, "skill-%d-%d.md" % (number, n)
+            paths[key] = os.path.join(run, copy)
+            digest = probe.snapshot(harness, rel, paths[key])
+            for r in by_skill[rel]:
+                sid = "scenario-%d" % (len(scenarios) + 1)
+                scenarios.append({"id": sid, "skill": key,
+                                  "situation": r["finding"]["probe"]["scenario"]})
+                ask["copies"][sid] = copy
+                ask["keys"][sid] = answer_keys[r["id"]] = "%s@%s" % (r["id"], digest)
+        prompt = probe.reader_prompt(scenarios, paths)
+        for name in ask["names"]:
+            write_whole(_reread(run, number, name)["prompt"], prompt)
+        state["asks"].append(ask)
+
+
+def _ask_comparer(run, state, records, harness, others, answer_keys, verdict_keys):
+    state["number"] += 1
+    number, paths, items = state["number"], {}, []
+    for r in records:
+        rel, f = r["files"][0], r["finding"]
+        if rel not in paths:
+            paths[rel] = os.path.join(run, "skill-%d-%d.md" % (number, len(paths) + 1))
+            probe.snapshot(harness, rel, paths[rel])
+        items.append({"finding": r["id"], "skill": paths[rel], "problem": f["title"],
+                      "quotes": [loc["quote"] for loc in f["locations"]],
+                      "situation": f["probe"]["scenario"],
+                      "answers": state["answers"][answer_keys[r["id"]]]})
+    prompt = probe.judge_prompt(items, paths.values(), harness.root,
+                                [rel for rel in others if rel not in paths])
+    write_whole(_reread(run, number, "comparer")["prompt"], prompt)
+    state["asks"].append({"number": number, "names": ["comparer"],
+                          "keys": {r["id"]: verdict_keys[r["id"]] for r in records}})
+
+
+def _judge_probe(run, records, harness, guarded):
+    path = os.path.join(run, REREADS)
+    state = load_json(path) or {"number": 0, "asks": [], "answers": {}, "verdicts": {}}
+    _absorb(run, state)
+    readable = [rel for rel in probe.markdown_files(harness)
+                if not _guards(harness, guarded, [rel])]
+    others = probe.settling_files(harness, readable)
+    context = hashlib.sha256(json.dumps(
+        [(rel, inspection.sha256(harness.abs(rel))) for rel in others]).encode("utf-8")).hexdigest()
+    out, open_records, answer_keys, verdict_keys = {}, [], {}, {}
+    for r in records:
+        rel = r["files"][0]
+        if not harness.exists(rel):
+            out[r["id"]] = "unchecked", "%s no longer exists" % rel
+        elif rel not in readable:
+            guards = _guards(harness, guarded, [rel])
+            out[r["id"]] = "unchecked", ("%s %s" % (guards[0], guarded[guards[0]]) if guards else
+                                         "%s: %s" % (rel, probe.NOT_MARKDOWN))
+        else:
+            key = "%s@%s" % (r["id"], inspection.sha256(harness.abs(rel)))
+            answer_keys[r["id"]], verdict_keys[r["id"]] = key, "%s@%s" % (key, context)
+            open_records.append(r)
+    asked = {key for ask in state["asks"] for key in ask["keys"].values()}
+    unread, uncompared = [], []
+    for r in open_records:
+        key, verdict = answer_keys[r["id"]], state["verdicts"].get(verdict_keys[r["id"]])
+        if verdict:
+            status, reason = verdict
+            count = probe.left_out(state["answers"][key])
+            if status == "gone" and count:
+                reason += " (%s left out)" % report.count_of(count, "assumption")
+            out[r["id"]] = status, reason
+            continue
+        if key in state["answers"] and state["answers"][key] is None:
+            out[r["id"]] = "unchecked", "the readers gave no usable answer"
+            continue
+        out[r["id"]] = "pending", "new readers have to judge it"
+        (uncompared if key in state["answers"] else unread).append(r)
+    new = [r for r in unread if answer_keys[r["id"]] not in asked]
+    if new:
+        _ask_readers(run, state, new, harness, answer_keys)
+    fresh = [r for r in uncompared if verdict_keys[r["id"]] not in asked]
+    if fresh and not unread:
+        _ask_comparer(run, state, fresh, harness, others, answer_keys, verdict_keys)
+    _write_json(path, state)
+    wanted = {answer_keys[r["id"]] for r in unread} | {verdict_keys[r["id"]] for r in uncompared}
+    units = [_reread(run, ask["number"], name) for ask in state["asks"]
+             if wanted & set(ask["keys"].values()) for name in ask["names"]]
+    return out, [u for u in units if not os.path.exists(u["result"])]
 
 
 def verify(run, numbers):
@@ -875,10 +992,13 @@ def verify(run, numbers):
                            coverage, harness)
     edited = {rel for fix in fixes for rel in fix["files"]}
     planned = edited | {rel for fix in fixes for rel in fix["delete"]}
-    inspected, judge = _judge_inspect(run, numbers, planned,
-                                      [r for _, r in approved if r["source"] == "inspect"],
-                                      harness, guarded)
+    inspected, inspectors = _judge_inspect(run, numbers, planned,
+                                           [r for _, r in approved if r["source"] == "inspect"],
+                                           harness, guarded)
+    reread, rereaders = _judge_probe(run, [r for _, r in approved if r["source"] == "probe"],
+                                     harness, guarded)
     verdicts.update(inspected)
+    verdicts.update(reread)
     new, uncovered = _appeared(state["lint"], after, state["coverage"], harness, guarded)
     outside = _outside_plan(harness, baseline, edited, planned)
     # The harness leaves out a new file that git ignores.
@@ -888,7 +1008,8 @@ def verify(run, numbers):
     return {"findings": [{"id": r["id"], "fix": n, "status": verdicts[r["id"]][0],
                           "reason": verdicts[r["id"]][1]} for n, r in approved],
             "new": new, "uncovered": uncovered, "outside_plan": outside,
-            "broken": _broken(harness, planned, state["unparsed"]), "judge": judge}
+            "broken": _broken(harness, planned, state["unparsed"]),
+            "judges": inspectors + rereaders}
 
 
 def main(argv, cwd=None):

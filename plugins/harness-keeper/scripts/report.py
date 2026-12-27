@@ -9,7 +9,7 @@ usage:
       {"json": <abs path>, "markdown": <abs path>, "id_count": <n>}. When the
       reports directory is not ignored by git, prints one line to stderr that
       suggests the .gitignore entry; .gitignore itself is never changed.
-  report.py latest [--producer lint|inspect|audit]
+  report.py latest [--producer lint|inspect|probe|audit]
       Print {"json": <abs path>, "markdown": <abs path>} of the newest complete
       report, of the given producer when --producer is given.
 
@@ -22,7 +22,8 @@ tokens in the findings' text and the groups' title and reason, then adds
 schema_version, generated_at, plugin_commit, repo and each finding's id; a
 finding may carry id, which must then equal the computed one. A group is
 {title, reason, findings: [ids]}: one line of title, and IDs of shown defects
-that no other group holds.
+that no other group holds. A finding from probe also carries probe: {scenario,
+answers}, the situation and what each of the three readers would do in it.
 
 Callers write the draft outside the working tree (a temp directory), since a
 draft inside it makes repo.dirty true, and pass it as a literal absolute path
@@ -53,7 +54,7 @@ REPORTS_DIR = DATA_DIR + "/reports"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 ENUMS = {
-    "producer": ("lint", "inspect", "audit"),
+    "producer": ("lint", "inspect", "probe", "audit"),
     "source": ("lint", "inspect", "probe", "ablate"),
     "severity": ("error", "warning", "info"),
     "kind": ("defect", "ablate_candidate"),
@@ -68,6 +69,8 @@ SHA12 = re.compile(r"^[0-9a-f]{12}$")
 TOKEN = re.compile(r"(?<![A-Za-z0-9_])(?:ghp_|gho_|github_pat_|glpat-|sk-|xox[abposr]-|AKIA|AIza)"
                    r"[A-Za-z0-9_\-]{8,}")
 GROUP_TITLE_MAX = 256
+SCENARIO_MAX = 1000
+READERS = 3
 
 
 def redact(text):
@@ -100,6 +103,12 @@ def redact_finding(f):
         for loc in locations:
             if isinstance(loc, dict) and "quote" in loc:
                 loc["quote"] = _redacted(loc["quote"])
+    probe = f.get("probe")
+    if isinstance(probe, dict):
+        if "scenario" in probe:
+            probe["scenario"] = _redacted(probe["scenario"])
+        if isinstance(probe.get("answers"), list):
+            probe["answers"] = [_redacted(answer) for answer in probe["answers"]]
     return f
 
 
@@ -164,14 +173,23 @@ def prepare(draft):
     return problems, findings, draft
 
 
+def is_utf8(text):
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def is_text(value):
-    return isinstance(value, str) and value.strip() != ""
+    """A JSON reply can hold half a surrogate pair, which no file written later can."""
+    return isinstance(value, str) and value.strip() != "" and is_utf8(value)
 
 
 TYPES = {
     "text": (is_text, "a non-empty string"),
-    "str": (lambda v: isinstance(v, str), "a string"),
-    "str?": (lambda v: v is None or isinstance(v, str), "a string or null"),
+    "str": (lambda v: isinstance(v, str) and is_utf8(v), "a string"),
+    "str?": (lambda v: v is None or isinstance(v, str) and is_utf8(v), "a string or null"),
     "object": (lambda v: isinstance(v, dict), "an object"),
     "object?": (lambda v: v is None or isinstance(v, dict), "an object or null"),
     "int?": (lambda v: v is None or (isinstance(v, int) and not isinstance(v, bool)),
@@ -217,6 +235,27 @@ def _check_location(where, loc):
     return check_file(where + ".file", loc.get("file")) + _fields(where, loc, LOCATION_FIELDS)
 
 
+def is_scenario(value):
+    return is_text(value) and value.splitlines() == [value] and len(value) <= SCENARIO_MAX
+
+
+def _check_probe(where, f):
+    if f.get("source") != "probe":
+        return ["%s.probe: only a finding from probe has it" % where] if "probe" in f else []
+    probe = f.get("probe")
+    if not isinstance(probe, dict):
+        return ["%s.probe: a finding from probe needs its scenario and answers" % where]
+    problems = []
+    if not is_scenario(probe.get("scenario")):
+        problems.append("%s.probe.scenario: must be one non-empty line of at most %d characters"
+                        % (where, SCENARIO_MAX))
+    answers = probe.get("answers")
+    if not isinstance(answers, list) or len(answers) != READERS or not all(map(is_text, answers)):
+        problems.append("%s.probe.answers: must be a list of %d non-empty strings"
+                        % (where, READERS))
+    return problems
+
+
 def check_finding(where, f):
     if not isinstance(f, dict):
         return ["%s: must be an object" % where]
@@ -242,7 +281,7 @@ def check_finding(where, f):
         if s.get("action") == "add" and not is_text(s.get("reduction_rejected")):
             problems.append("%s.suggestion.reduction_rejected: an add suggestion must say why "
                             "removing, merging, moving or rewriting does not work" % where)
-    return problems
+    return problems + _check_probe(where, f)
 
 
 def _check_coverage(coverage):
@@ -411,6 +450,18 @@ def _place(directory, name, text):
         os.unlink(tmp)
 
 
+def write_whole(path, text):
+    """Whole or not at all, so that an interrupted run never leaves half a file for the next."""
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def _now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
 
@@ -534,15 +585,25 @@ def render_location(lines, loc):
     lines += ["  > %s" % quoted for quoted in loc["quote"].splitlines()]
 
 
+def finding_details(f, escape):
+    """The bullets a report and an issue draft share; escape makes a text safe where it goes."""
+    s = f["suggestion"]
+    lines = ["- Evidence: %s" % escape(f["evidence"])]
+    if "probe" in f:
+        lines.append("- Scenario: %s" % escape(f["probe"]["scenario"]))
+        lines += ["- Reader %d: %s" % (n, escape(answer))
+                  for n, answer in enumerate(f["probe"]["answers"], 1)]
+    lines.append("- Suggestion (%s): %s" % (s["action"], escape(s["detail"])))
+    if s.get("reduction_rejected"):
+        lines.append("- Why not reduce: %s" % escape(s["reduction_rejected"]))
+    return lines
+
+
 def render_finding(lines, f):
     lines += ["#### %s: %s" % (f["id"], _cell(f["title"])), ""]
     for loc in f["locations"]:
         render_location(lines, loc)
-    s = f["suggestion"]
-    lines.append("- Evidence: %s" % _cell(f["evidence"]))
-    lines.append("- Suggestion (%s): %s" % (s["action"], _cell(s["detail"])))
-    if s.get("reduction_rejected"):
-        lines.append("- Why not reduce: %s" % _cell(s["reduction_rejected"]))
+    lines += finding_details(f, _cell)
     lines.append("")
 
 
@@ -563,6 +624,43 @@ def shown(findings):
     replaced = {f["derived_from"] for f in live
                 if f.get("derived_from") and f["derived_from"] != f["id"]}
     return [f for f in live if f["id"] not in replaced]
+
+
+def count_of(n, noun):
+    return "%d %s%s" % (n, noun, "" if n == 1 else "s")
+
+
+def _render_probe(lines, probe):
+    lines += ["### Skills probed", ""]
+    if not probe["probed"]:
+        lines += ["None.", ""]
+    for entry in probe["probed"]:
+        scenarios = entry["scenarios"]
+        judged = [s for s in scenarios if s["outcome"]]
+        ids = list(dict.fromkeys(fid for s in scenarios for fid in s["findings"]))
+        summary = (", ".join(ids) if ids else
+                   "no ambiguity found in %s" % count_of(len(judged), "scenario"))
+        if len(judged) < len(scenarios):
+            summary += "; %d not judged" % (len(scenarios) - len(judged))
+        left_out = sum(s["left_out"] for s in scenarios)
+        if left_out:
+            summary += "; %s left out" % count_of(left_out, "assumption")
+        lines.append("- `%s`: %s" % (entry["skill"], summary))
+        for s in scenarios:
+            lines.append("  - %s, %s, tests: %s" % (s["check"], s["outcome"] or "not judged",
+                                                    _cell(s["lines"])))
+            lines += ["    - dismissed: %s (%s)" % (_cell(d["point"]), _cell(d["reason"]))
+                      for d in s["dismissed"]]
+    if probe["probed"]:
+        lines.append("")
+    if probe["unprobed"]:
+        lines += ["### Skills not probed", ""]
+        reasons = {}
+        for entry in probe["unprobed"]:
+            reasons.setdefault(entry["reason"], []).append("`%s`" % entry["skill"])
+        lines += ["- %s: %s" % (_cell(reason), ", ".join(skills))
+                  for reason, skills in reasons.items()]
+        lines.append("")
 
 
 def render_markdown(report):
@@ -596,7 +694,10 @@ def render_markdown(report):
             lines += ["| %s | %s | %s |" % (c["check"], c["status"], _cell(c["reason"]))
                       for c in others]
             lines.append("")
-    unavailable = (report.get("scope") or {}).get("unavailable")
+    scope = report.get("scope") or {}
+    if "probe" in scope:
+        _render_probe(lines, scope["probe"])
+    unavailable = scope.get("unavailable")
     if isinstance(unavailable, dict) and unavailable:
         lines += ["Not available: %s (%s)" % (_cell(name), _cell(reason))
                   for name, reason in sorted(unavailable.items())]

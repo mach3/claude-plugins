@@ -113,7 +113,7 @@ class ValidateTest(unittest.TestCase):
         cases = {
             "missing evidence": (draft([missing]), "missing evidence"),
             "bad enum": (draft([finding(severity="fatal")]), "severity"),
-            "bad producer": (draft(producer="probe"), "producer"),
+            "bad producer": (draft(producer="ablate"), "producer"),
             "bad check": (draft([finding(check="d-1")]), "check"),
             "absolute path": (draft([at(finding(), file="/repo/CLAUDE.md")]), "relative"),
             "dotdot path": (draft([at(finding(), file="docs/../../CLAUDE.md")]), "relative"),
@@ -359,6 +359,32 @@ class LatestTest(unittest.TestCase):
         self.assertIsNone(self.latest())
 
 
+class ProbeFieldTest(unittest.TestCase):
+    FIELD = {"scenario": "The user has a note.", "answers": ["One.", "Two.", "Three."]}
+
+    def probed(self, **changes):
+        return finding(check="C16", source="probe", probe=dict(self.FIELD, **changes))
+
+    def test_a_probe_finding_needs_it_and_no_other_may_have_it(self):
+        for f in (self.probed(), self.probed(scenario="x" * 1000)):
+            self.assertEqual(report.validate(draft([f], producer="probe")), [])
+        for name, f in {
+                "missing": finding(check="C16", source="probe"),
+                "on another source": finding(probe=self.FIELD),
+                "two lines": self.probed(scenario="One\ntwo"),
+                "too long": self.probed(scenario="x" * 1001),
+                "two answers": self.probed(answers=["One.", "Two."]),
+                "empty answer": self.probed(answers=["One.", "Two.", " "])}.items():
+            with self.subTest(name=name):
+                self.assertTrue(any(".probe" in p for p in report.validate(draft([f]))))
+
+    def test_tokens_in_it_are_redacted(self):
+        token = "ghp_" + "a" * 20
+        _, findings, _ = report.prepare(draft([self.probed(
+            scenario="Use " + token, answers=[token, "Two.", "Three."])]))
+        self.assertNotIn(token, json.dumps(findings))
+
+
 class MarkdownTest(unittest.TestCase):
     def render(self, findings, coverage=None):
         d = draft(findings, coverage)
@@ -489,7 +515,7 @@ class CliTest(unittest.TestCase):
 
     def test_latest_without_reports_and_usage_error(self):
         self.assertEqual(run(REPORT, "latest", cwd=self.repo.root).returncode, 1)
-        self.assertEqual(run(REPORT, "latest", "--producer", "probe",
+        self.assertEqual(run(REPORT, "latest", "--producer", "ablate",
                              cwd=self.repo.root).returncode, 2)
 
 
