@@ -27,4 +27,4 @@ plugins/<name>/                   # one directory per plugin, each with its own 
 
 ## License
 
-See the LICENSE in each plugin's directory. The repository itself is MIT.
+See the LICENSE in each plugin's directory. The repository itself is under the MIT License.
