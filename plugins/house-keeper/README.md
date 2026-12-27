@@ -32,9 +32,9 @@ Updates outdated dependencies in batches sized by risk: patches together, minor 
 It also checks the Node.js version the project declares against its end of life (EOL):
 
 - It reads `.nvmrc`, `.node-version`, `.tool-versions`, `engines.node` and `node-version` in the workflows, and reports each with its EOL date, and where they disagree. A version within six months of its EOL gets a warning only
-- For a version past EOL, it offers an update as a batch of its own, after the dependencies. You choose among the supported LTS versions. `engines.node` is raised to the oldest supported LTS version, in published packages too, where the plan says that this is a breaking change
-- It runs the full suite on the new versions, and only on ones you have installed. It never installs Node.js: when one is missing, it asks whether you install it, choose another, or skip the update. After the update, `node_modules` stays built for the new version
-- Versions in a Dockerfile, `volta`, `devEngines`, `mise.toml` or a composite action are only reported, for you to change by hand
+- For a version past EOL, it offers an update as a batch of its own, after the dependencies. You choose among the supported LTS versions newer than the one it replaces. `engines.node` is raised to the oldest supported LTS version, in published packages too, where the plan says that this is a breaking change
+- It runs the full suite on the new versions, and only on ones you have installed. It never installs Node.js: when one is missing, it asks whether you install it, choose another, or skip the update. After the update, `node_modules` is built for the Node.js you were using when the versions declared outside the workflows allow it, and otherwise for the new version
+- Versions in a Dockerfile, a container image of a workflow or a Compose file, `volta`, `devEngines`, `engines.runtime`, pnpm's `useNodeVersion`, `mise.toml` or a composite action are only reported, for you to change by hand
 
 ### `/house-keeper:deps-audit`
 

@@ -9,7 +9,7 @@ How `/house-keeper:deps-outdated` checks the Node.js version a project declares 
 List every declaration at the root and in each workspace directory:
 
 - **The batch can rewrite**: `.nvmrc`, `.node-version`, the `nodejs` or `node` entry of `.tool-versions`, `engines.node` in `package.json`, and `node-version` in `.github/workflows/*.yml` and `*.yaml`
-- **Report only**: `FROM node` in Dockerfiles, `volta.node`, `devEngines.runtime`, `mise.toml`, and `node-version` in composite actions under `.github/actions/`. Never rewrite these: the project's local checks would not show whether the change works. The same goes for a declaration of the first kind in a file git does not track, because git could not restore it
+- **Report only**: `FROM node` in Dockerfiles, `node` images in Compose files and in `container` and `services` of the workflows, `volta.node`, `devEngines.runtime`, `engines.runtime`, `useNodeVersion` in `pnpm-workspace.yaml` or `use-node-version` in `.npmrc` (pnpm 10 and older), `mise.toml`, and `node-version` in composite actions under `.github/actions/`. Never rewrite these: the project's local checks would not show whether the change works. The same goes for a declaration of the first kind in a file git does not track, because git could not restore it
 
 Read each one by the form of its value, not by its file:
 
@@ -19,7 +19,8 @@ Read each one by the form of its value, not by its file:
 | Follows releases | `lts/*`, `lts/-1`, `node`, `latest`, `current`, `stable`, a Docker image without a tag | the line it means today, so an old `lts/-n` can be past EOL | that line's |
 | List | a workflow matrix | each entry by its own form | each entry's |
 | Range in `engines.node` | `>=18`, `^18 \|\| ^20`, `>=18 <23` | past EOL when its lower bound, an alternative it names, or every line it allows is past EOL | its lower bound's |
-| Range elsewhere | `>=18`, `>=18 <23` in a workflow | the newest line it allows, which is what `setup-node` installs; one without an upper bound follows releases | that line's |
+| Range in a workflow's `node-version` | `>=18`, `>=18 <23` | past EOL only when every line it allows is past EOL; with `check-latest: true`, read it as a range elsewhere | the newest released line's it allows |
+| Range elsewhere | `>=18 <23` in `devEngines.runtime` | the newest released line it allows | that line's |
 | Anything else | an input that another file sets, a line the schedule does not list | "not judged", with the reason | none |
 
 - Drop the variant of a Docker tag first: `18-alpine` is `18`
@@ -28,6 +29,7 @@ Read each one by the form of its value, not by its file:
 - Read an unquoted YAML number as YAML does: `22.10` is 22.1
 - `node-version-file` points at another declaration and is not one itself
 - An `engines.node` with no lower bound that also allows supported lines, such as `*`, is not past EOL. Say in the report that it sets no limit
+- When the newest released line that a workflow range without `check-latest: true` allows is past EOL but an older one is still supported, such as 25 and 24 in `>=22 <26`, report the range with a warning, but offer no update for it: `setup-node` first takes a version the runner already has, so the job can run on either
 - Lines past EOL in the middle of an open range, such as 23 and 25 in `>=22`, do not make it past EOL
 
 ## Judging them
@@ -47,23 +49,27 @@ Then report where the declarations disagree. A disagreement alone never makes a 
 - A range that allows no version of a pinned line, of a matrix entry, or of the line a release-following value means today
 - Two ranges with nothing in common
 
-Never say that all versions are supported while one is not judged, or while a report-only one is past EOL.
+Never say that all versions are supported while one is not judged, while a report-only one is past EOL, or while a workflow range has the warning above.
 
 ## Proposing the batch
 
-Offer the Node.js batch only when a declaration it can rewrite is past EOL. It is one row of the batch table, the last one, with one proposed message such as `chore: move to Node.js 24`. Show every change it makes as the old value and the exact new value, and later write exactly what was approved. Do not change supported declarations.
+Offer the Node.js batch only when a declaration it can rewrite is past EOL. It is one row of the batch table, the last one, with one proposed message such as `chore: move to Node.js 24`. Show every change it makes as the old value and the exact new value, and later write exactly what was approved. Do not change supported declarations, except as "The target line" says.
 
 ### The target line
 
 A target line is needed only when the batch replaces a single line, an `lts/-n` or a workflow range that is past EOL, outside `engines.node`, or when a matrix has no supported line left. When only `engines.node`, in any form, or some entries of a matrix are past EOL, do not ask for one.
 
-List the supported LTS lines, newest first, each with its EOL date, a mark when it is close to EOL, and whether it is installed. **Recommend the newest one that agrees with every declaration that is not past EOL**, report-only ones included. A matrix counts through its supported entries, and agrees with a target that is one of them. When no line agrees with all of them, recommend the newest. Name the disagreements that would remain after the batch.
+List the supported LTS lines that are newer than every line the target replaces, newest first, each with its EOL date, a mark when it is close to EOL, and whether it is installed: with `.nvmrc` `25` and a matrix `[24, 25]`, 24 is not one of them. **Recommend the newest one that agrees with every declaration that is not past EOL**, report-only ones included. A matrix counts through its supported entries, and agrees with a target that is one of them. When no line agrees with all of them, recommend the newest. Name the disagreements that would remain after the batch.
+
+When an `engines.node` that is not past EOL does not allow the target, recommended or chosen by the user, such as `>=22 <26` with 26, package managers can refuse to run on the target. Propose a new range for it that also allows the target, as one more change of the batch, and say why. Keep its lower bound and its alternatives as they are: the bound is then not a new one, and adds no check line. This is the one supported declaration the batch can change.
+
+Node.js no longer ships Corepack from 25 on. When the target is 25 or later, look for calls of `corepack` in the workflows and scripts, and name those that will run on the target: they fail there unless Corepack is installed first, and the local checks do not show it. For a call in a Dockerfile, say that it fails on an image of 25 or later. Do not rewrite any of them.
 
 ### The new values
 
 - **One line**, outside `engines.node`: the target in the same form (`18.x` to `24.x`, `^18` to `^24`, a codename to a codename; an `lts/-n` past EOL to the target's codename). An exact or minor version becomes that of the newest installed release of the line, because the checks run on it. When `https://nodejs.org/dist/index.json` lists a newer release of the line, name it, and say when a release in between is marked `security`, so that the user can install it first. Save that file to a temporary file outside the repository and read only the releases of the line: it is hundreds of kilobytes long. In YAML, quote a value with a minor version
 - **A workflow range** past EOL (`>=18 <19`): the target as a single line
-- **A matrix with an entry past EOL**: without those entries. Add the target, in the form of the other entries, when there is one and the matrix lacks it. Look for every other use of a removed value in the workflow (`if:`, `include`, `exclude`, job names) and show each as a change of its own: the oldest line left in the matrix in its place, or an `include` or `exclude` entry removed when it is then a duplicate. Say that the names of required checks on GitHub may change
+- **A matrix with an entry past EOL**: without those entries. Add the target, in the form of the other entries, when there is one and the matrix lacks it. Look for every other use of a removed value in the workflow (`if:`, `include`, `exclude`, job names) and show each as a change of its own: the oldest line left in the matrix in its place, or an `include` or `exclude` entry removed when it is then a duplicate. When a `container` or `services` image takes its version from the matrix, name that image in the plan as changed too. Say that the names of required checks on GitHub may change
 - **`engines.node`**, in every form: the lower bound raised to the oldest supported LTS line, whatever the target is, and the alternatives past EOL dropped. A higher bound would cut off users on lines that are still supported. Never lower the bound: take the oldest supported LTS line above it (`>=23.6` to `>=24`, not `>=22`). A single line becomes that line in the same form (`18.x` to `22.x`), an exact or minor version by the installed release, as above. When the result allows nothing, crosses an upper bound, or excludes the target or a supported line declared elsewhere, propose a complete new range and say why. A declared line below the old lower bound is no reason to lower it: name it as a disagreement that remains. When `package.json` has no `"private": true`, say that this is a breaking change for the package's users
 
 When the run offers this batch, and the `engines.node` of a major's target version does not allow a line the project declares, say so in that major's row, and recommend leaving that major for a later run, after the Node.js batch.
@@ -117,7 +123,7 @@ The full suite after the last patch or minor batch comes before this batch. Then
 - After one the baseline had too, show it with the Node.js version of both runs. The user chooses to fix it, to skip the batch, or to accept it as older than the batch. Only an accepted failure lets the batch pass
 - After a fix, take the list of files and the comparison copies again, and repeat step 4 on **every** check line: a fix for one version can break another. When the fix changes a dependency, confirm the row again first, and install it on the recorded Node.js with `engine-strict` off; when that is not possible, as on yarn v1, ask the user
 
-**After a batch that passed**, leave `node_modules` built for the last check line. Do not go back to the recorded Node.js: yarn v1, and npm with `engine-strict`, refuse to install on a version the new `engines.node` does not allow. **After an undo**, rebuild on the recorded one, with the same command as in step 4.
+**After a batch that passed**, and after its commit or checkpoint, look at the recorded Node.js. When it agrees with every declaration the batch can rewrite outside the workflows, as they are now, rebuild on it, with the same command as in step 4: the user keeps working on that one. When it does not agree, leave `node_modules` built for the last check line: yarn v1, and npm with `engine-strict`, refuse to install on a version the new `engines.node` does not allow. When the rebuild on the recorded one fails, keep the batch, say so, and give the command to the user. When it changes a tracked file, restore that file from the commit or the checkpoint, and say so. **After an undo**, rebuild on the recorded one, with the same command as in step 4.
 
 ## Reporting
 
