@@ -152,7 +152,7 @@ The plugin never edits `.gitignore`. When the reports directory is not ignored, 
 |---|---|
 | `scripts/report.py` | Validates a draft report, gives each finding a stable ID, writes the pair, and finds the latest report (`write`, `latest`) |
 | `scripts/lint.py` | Runs the checks in `scripts/lint_checks/` and writes a `lint` report |
-| `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; the checks the judges apply are in `scripts/inspect_checks.md` |
+| `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; `scripts/inspect_checks.md` holds the checks the judges apply, each with its unit, severity and other properties |
 | `scripts/probe.py` | Copies the skills to probe, builds each prober's prompt, checks the replies, and writes a `probe` report; the probers' instructions are in `scripts/probe_prompts.md` |
 | `scripts/audit.py` | Merges an inspect run and a probe run with the open GitHub issues, and writes an `audit` report and its issue drafts |
 | `scripts/apply.py` | Checks which findings of a report or issue still hold, checks the planned fixes and backs files up, and judges the findings again after the edits |

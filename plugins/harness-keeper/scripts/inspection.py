@@ -27,6 +27,7 @@ import sys
 # importing the checks writes __pycache__ into the installed plugin.
 sys.dont_write_bytecode = True
 
+import collections  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import math  # noqa: E402
@@ -40,20 +41,10 @@ from lint import build_draft, fail, project_root  # noqa: E402
 from lint_checks.harness import Harness, git, inside  # noqa: E402
 
 CHECKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspect_checks.md")
-FILE_CHECKS = ("C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9",
-               "C18", "C19", "C20", "C21", "C22")
-CROSS_CHECKS = ("C10", "C11", "C12", "C14", "C15", "C23")
-CODE_CHECKS = ("D4", "D5", "P3", "P4", "P8")
-SEVERITY = {
-    "C1": "error", "C4": "error", "C12": "error", "D4": "error", "D5": "error", "P4": "error",
-    "C3": "warning", "C6": "warning", "C8": "warning", "C10": "warning", "C11": "warning",
-    "C13": "warning", "C14": "warning", "C15": "warning", "C18": "warning", "C19": "warning",
-    "C20": "warning", "C22": "warning", "P3": "warning", "P8": "warning",
-    "C2": "info", "C5": "info", "C23": "info", "C7": "info", "C9": "info", "C21": "info",
-}
-ABLATE = ("C7", "C9", "C21")
-HISTORY_CHECKS = ("C20", "C21")
-OVERLAP = {"C2": ("S4", "S5", "D2"), "D4": ("D1", "D3"), "D5": ("D1", "D3")}
+PROMPT_SECTIONS = ("Rules", "Recheck", "Reply")
+PROPERTIES = {"unit": ("file", "cross", "code", "candidates"),
+              "severity": report.ENUMS["severity"], "ablate": ("always", "judge"),
+              "needs": ("git",)}
 BATCH_CHARS = 60000
 MAX_FILE_UNITS = 8
 MIN_QUOTE_CHARS = 8
@@ -113,10 +104,73 @@ def check_sections(path=CHECKS_FILE):
         m = re.match(r"^## (\S+)", line)
         if m:
             name = m.group(1)
+            if name in sections:
+                raise ValueError("%s: %s has two sections" % (path, name))
             sections[name] = []
         elif name:
             sections[name].append(line)
     return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+Check = collections.namedtuple("Check", "unit severity definition ablate needs overlaps",
+                               defaults=(None, None, ()))
+
+
+def _refuse_lost_heading(name, text):
+    if re.search(r"^(%s|overlaps): " % "|".join(PROPERTIES), text, re.MULTILINE):
+        raise ValueError("%s: holds another check's property line; that check's heading is "
+                         "missing or mistyped" % name)
+
+
+def _parse_check(name, text):
+    if not report.CHECK.match(name):
+        raise ValueError("%s: the heading is not a check ID" % name)
+    line, _, definition = text.partition("\n")
+    definition = definition.strip()
+    properties = {}
+    for pair in line.split("; "):
+        key, _, value = pair.partition(": ")
+        if key in properties:
+            raise ValueError("%s: %s is given twice" % (name, key))
+        if key == "overlaps":
+            value = tuple(value.split(", "))
+            known = all(map(report.CHECK.match, value))
+        elif key in PROPERTIES:
+            known = value in PROPERTIES[key]
+        else:
+            raise ValueError("%s: %r is not a property" % (name, key))
+        if not known:
+            raise ValueError("%s: %r is not a value of %s" % (name, value, key))
+        properties[key] = value
+    for key in ("unit", "severity"):
+        if key not in properties:
+            raise ValueError("%s: has no %s" % (name, key))
+    if not definition:
+        raise ValueError("%s: has no definition" % name)
+    _refuse_lost_heading(name, definition)
+    return Check(definition=definition, **properties)
+
+
+def load_checks(path=CHECKS_FILE):
+    sections = check_sections(path)
+    for name in PROMPT_SECTIONS:
+        text = sections.pop(name, "")
+        if not text:
+            raise ValueError("%s: the section is missing or empty" % name)
+        _refuse_lost_heading(name, text)
+    return {name: _parse_check(name, text) for name, text in sections.items()}
+
+
+CHECKS = load_checks()
+
+
+def needs_git(unit):
+    return any(CHECKS[c].needs == "git" for c in unit["checks"])
+
+
+def checks_of(unit, in_git=True):
+    return [name for name, c in CHECKS.items()
+            if c.unit == unit and (in_git or c.needs != "git")]
 
 
 def histories(root, rels):
@@ -140,7 +194,7 @@ def instructions(root, sections, rules, checks):
              "at the root joined with the path." % root, "",
              sections[rules], "", "## Checks", ""]
     for check in checks:
-        lines += ["### %s" % check, "", sections[check], ""]
+        lines += ["### %s" % check, "", CHECKS[check].definition, ""]
     return lines
 
 
@@ -159,7 +213,7 @@ def _prompt(state, unit, sections):
     lines = ["# harness-keeper inspect: %s" % unit["unit"], ""] + instructions(
         state["root"], sections, "Rules", unit["checks"])
     if unit["kind"] == "cross":
-        lines += ["### C13 candidates", "", sections["C13"], ""]
+        lines += ["### C13 candidates", "", CHECKS["C13"].definition, ""]
     lines += ["## Files", ""]
     lines += ["- `%s` (%d characters)" % (rel, state["sizes"].get(rel, 0)) for rel in unit["files"]]
     lines.append("")
@@ -175,7 +229,7 @@ def _prompt(state, unit, sections):
     if not lint:
         lines.append("None.")
     lines.append("")
-    if unit["kind"] == "file" and state["in_git"]:
+    if needs_git(unit):
         lines += history_section(unit["files"], state["history"])
     if unit["kind"] == "cross":
         lines += ["## C13 candidates", ""]
@@ -212,15 +266,15 @@ def prepare(parent, cwd=None):
     sections = check_sections()
     md = harness.md_files()
     sizes = {rel: _size(harness, rel) for rel in harness.files}
-    file_checks = [c for c in FILE_CHECKS if in_git or c not in HISTORY_CHECKS]
-    units = [{"kind": "file", "checks": file_checks, "files": files}
+    units = [{"kind": "file", "checks": checks_of("file", in_git), "files": files}
              for files in split_files({rel: sizes[rel] for rel in md})]
     candidates = [dict(f, id=report.finding_id(f)) for f in draft["findings"]
                   if f["check"] == "C13"]
     if md:
-        units.append({"kind": "cross", "checks": list(CROSS_CHECKS), "files": md})
+        units.append({"kind": "cross", "checks": checks_of("cross", in_git), "files": md})
     if harness.files:
-        units.append({"kind": "code", "checks": list(CODE_CHECKS), "files": list(harness.files)})
+        units.append({"kind": "code", "checks": checks_of("code", in_git),
+                      "files": list(harness.files)})
     os.makedirs(parent, exist_ok=True)
     run = tempfile.mkdtemp(prefix="inspect-", dir=parent)
     for n, unit in enumerate(units, 1):
@@ -229,7 +283,8 @@ def prepare(parent, cwd=None):
         "root": root, "in_git": in_git, "lint": draft, "candidates": candidates,
         "hashes": {rel: sha256(harness.abs(rel)) for rel in harness.files},
         "sizes": sizes, "units": units,
-        "history": histories(root, md) if in_git else {},
+        "history": histories(root, sorted({rel for u in units if needs_git(u)
+                                           for rel in u["files"]})),
     }
     out = []
     for unit in units:
@@ -331,9 +386,10 @@ def _build(item, check, kind_of_unit, files, where):
         problems += quote_problems("%s.locations[%d]" % (where, j), loc, kind_of_unit, files)
     if problems:
         return None, problems
-    ablate = check in ABLATE or (check == "C5" and item.get("ablate") is True)
+    spec = CHECKS[check]
+    ablate = spec.ablate == "always" or (spec.ablate == "judge" and item.get("ablate") is True)
     finding = {
-        "check": check, "source": "inspect", "severity": SEVERITY[check],
+        "check": check, "source": "inspect", "severity": spec.severity,
         "kind": "ablate_candidate" if ablate else "defect", "status": "open",
         "title": item.get("title"),
         "locations": [{"file": report.normalize_file(loc["file"]), "line": None,
@@ -509,7 +565,7 @@ def _brought_in(root, commit, merge):
 
 
 def _overlaps(finding, lint_places):
-    others = OVERLAP.get(finding["check"], ())
+    others = CHECKS[finding["check"]].overlaps
     return any((check, loc["file"], loc["line"]) in lint_places
                for loc in finding["locations"] if loc["line"] is not None for check in others)
 
@@ -517,10 +573,10 @@ def _overlaps(finding, lint_places):
 def _coverage(state, results):
     failed = [u for u in state["units"] if results[u["unit"]]["status"] != "ok"]
     out = list(state["lint"]["coverage"])
-    for check in FILE_CHECKS + CROSS_CHECKS + CODE_CHECKS:
+    for check in checks_of("file") + checks_of("cross") + checks_of("code"):
         units = [u for u in state["units"] if check in u["checks"]]
         unread = sorted({rel for u in failed if check in u["checks"] for rel in u["files"]})
-        if check in HISTORY_CHECKS and not state["in_git"]:
+        if CHECKS[check].needs == "git" and not state["in_git"]:
             out.append({"check": check, "status": "skipped", "reason": "not in git"})
         elif not units:
             out.append({"check": check, "status": "skipped", "reason": "no files"})
