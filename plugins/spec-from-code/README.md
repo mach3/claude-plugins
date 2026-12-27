@@ -57,7 +57,7 @@ The full format is in [`skills/clarify/format.md`](skills/clarify/format.md).
 
 ## Script
 
-`scripts/spec_doc.py` does what does not need judgment: `find` and `prepare` locate the documents and the source at the right commit, `check` enforces the format, `excerpts` prints cited code, `stamp` ties a decision to its text, and `finish` replaces the document only when `check` passes. The plugin's PreToolUse hook lets the skills run it without a permission prompt in later turns.
+`scripts/spec_doc.py` does what does not need judgment: `find` and `prepare` locate the documents and the source at the right commit, `check` enforces the format, `excerpts` prints cited code and saves it to a file for the checking agent, `stamp` ties a decision to its text, and `finish` replaces the document only when `check` passes. The plugin's PreToolUse hook lets the skills run it without a permission prompt in later turns.
 
 ## License
 

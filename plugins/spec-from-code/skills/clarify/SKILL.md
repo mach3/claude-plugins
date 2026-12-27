@@ -112,23 +112,23 @@ Exit 1 means `errors` is not empty. Fix the draft and check again until it exits
 
 ## 6. Verify the facts
 
-Skip this step when `changed_items`, which holds only `B` and `I` items, is empty. Otherwise print the code those items cite:
+Skip this step when `changed_items`, which holds only `B` and `I` items, is empty. Otherwise print the code those items cite, which also saves it as `<run>/excerpts.txt`:
 
 ```bash
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py excerpts <run> <ID>...
 ```
 
-Launch one `spec-from-code:verifier` agent in the foreground. Its prompt holds `source_root`, the path of the draft, the IDs in `changed_items`, and the excerpts pasted in exactly as printed, never summarized. Do not add what you expect it to find.
+Launch one `spec-from-code:verifier` agent in the foreground. Its prompt holds `source_root`, the path of the draft, the IDs in `changed_items`, and the path `<run>/excerpts.txt`, not its text: a long copy loses lines. Do not add what you expect it to find.
 
-When it replies `CANNOT READ` for the draft, launch it again with the items' full text pasted in. When it does for `source_root`, do its checks yourself, following its instructions in `${CLAUDE_PLUGIN_ROOT}/agents/verifier.md`, and say in the report that no independent check ran.
+When it replies `CANNOT READ` for the draft or `excerpts.txt`, launch it again with the items' full text pasted in place of those two paths; start there for the second verifier below too. When it does for `source_root`, do its checks yourself, following its instructions in `${CLAUDE_PLUGIN_ROOT}/agents/verifier.md`. Do the same for each item it calls `unread`. Name in the report the items that had no independent check.
 
-Otherwise check each of its points against the code before you act on it, then:
+Check each of its other points against the code before you act on it, then:
 
 - **unsupported**: correct the item. When it cannot be corrected, remove it if it is new in this draft, or add `Withdrawn:`.
 - **unclear**: put the open part into a `U` item, and cut the original down to what the code shows, or retire it as above when nothing is left.
 - **missing**: add the behavior.
 
-Run `check` again, print the excerpts of only the items this changed, and send those to a new verifier in the same way, once. Treat what it still does not call supported as unclear, without sending it a third time, and run `check` again.
+Run `check` again, run `excerpts` for only the items this changed, and send those to a new verifier in the same way, once. Treat what it still calls unsupported or unclear as unclear, without sending it a third time, and run `check` again.
 
 ## 7. Save
 
