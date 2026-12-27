@@ -80,11 +80,11 @@ def sha256(path):
         return None
 
 
-def _lf(text):
+def lf(text):
     return text.replace("\r\n", "\n")
 
 
-def _git_lines(root, *args):
+def git_lines(root, *args):
     result = git(root, "-c", "core.quotePath=false", *args)
     if result is None or result.returncode != 0:
         return None
@@ -105,8 +105,8 @@ def split_files(sizes):
     return [sorted(files) for _, files in bins]
 
 
-def check_sections():
-    with open(CHECKS_FILE, encoding="utf-8") as f:
+def check_sections(path=CHECKS_FILE):
+    with open(path, encoding="utf-8") as f:
         text = f.read()
     sections, name = {}, None
     for line in text.splitlines():
@@ -123,7 +123,7 @@ def histories(root, rels):
     out = {rel: [] for rel in rels}
     if not rels:
         return out
-    lines = _git_lines(root, "log", "--no-renames", "--format=%H%x1f%cI%x1f%s",
+    lines = git_lines(root, "log", "--no-renames", "--format=%H%x1f%cI%x1f%s",
                        "--name-only", "--", *rels)
     commit = None
     for line in lines or []:
@@ -263,7 +263,7 @@ class Files:
 
     def tracked(self):
         if self._tracked is None:
-            lines = _git_lines(self.root, "ls-files", "--cached") if self.in_git else None
+            lines = git_lines(self.root, "ls-files", "--cached") if self.in_git else None
             self._tracked = set(lines or [])
         return self._tracked
 
@@ -284,14 +284,14 @@ class Files:
                     and os.path.getsize(path) <= MAX_CODE_FILE:
                 try:
                     with open(path, encoding="utf-8", newline="") as f:
-                        value = _lf(f.read())
+                        value = lf(f.read())
                 except (OSError, UnicodeDecodeError):
                     value = None
             self._text[rel] = value
         return self._text[rel]
 
 
-def _quote_problems(where, loc, kind, files):
+def quote_problems(where, loc, kind, files):
     if not isinstance(loc, dict):
         return ["%s: must be an object" % where]
     rel, quote = loc.get("file"), loc.get("quote")
@@ -309,12 +309,12 @@ def _quote_problems(where, loc, kind, files):
     if len("".join(quote.split())) < MIN_QUOTE_CHARS:
         return ["%s.quote: quote at least %d non-space characters of the lines the finding "
                 "rests on" % (where, MIN_QUOTE_CHARS)]
-    if _lf(quote) not in text:
+    if lf(quote) not in text:
         return ["%s.quote: does not occur verbatim in %s; copy the lines exactly" % (where, rel)]
     return []
 
 
-def _suggestion(s):
+def reply_suggestion(s):
     if not isinstance(s, dict):
         return s
     return {"action": s.get("action"), "detail": s.get("detail"),
@@ -328,7 +328,7 @@ def _build(item, check, kind_of_unit, files, where):
         problems.append("%s.locations: must be a non-empty list" % where)
         locations = []
     for j, loc in enumerate(locations):
-        problems += _quote_problems("%s.locations[%d]" % (where, j), loc, kind_of_unit, files)
+        problems += quote_problems("%s.locations[%d]" % (where, j), loc, kind_of_unit, files)
     if problems:
         return None, problems
     ablate = check in ABLATE or (check == "C5" and item.get("ablate") is True)
@@ -337,8 +337,8 @@ def _build(item, check, kind_of_unit, files, where):
         "kind": "ablate_candidate" if ablate else "defect", "status": "open",
         "title": item.get("title"),
         "locations": [{"file": report.normalize_file(loc["file"]), "line": None,
-                       "quote": _lf(loc["quote"])} for loc in locations],
-        "evidence": item.get("evidence"), "suggestion": _suggestion(item.get("suggestion")),
+                       "quote": lf(loc["quote"])} for loc in locations],
+        "evidence": item.get("evidence"), "suggestion": reply_suggestion(item.get("suggestion")),
         "origin": None, "derived_from": None,
     }
     problems = report.check_finding(where, finding)
@@ -469,32 +469,32 @@ def check(run):
                       for name, r in results.items()]}
 
 
-def _line(text, quote):
+def line_of(text, quote):
     if text.count(quote) != 1:
         return None
     return text[:text.index(quote)].count("\n") + 1
 
 
-def _origin(state, files, loc):
+def trace_origin(files, loc):
     rel = loc["file"]
-    if not state["in_git"] or rel not in files.tracked():
+    if not files.in_git or rel not in files.tracked():
         return None
     text = files.text(rel) or ""
     candidates = [line.strip() for line in loc["quote"].splitlines() if line.strip()]
     if not candidates:
         return None
     first = next((c for c in candidates if text.count(c) == 1), candidates[0])
-    lines = _git_lines(state["root"], "log", "--reverse", "--format=%H%x1f%cI%x1f%s",
-                       "-S", first, "--", rel)
+    lines = git_lines(files.root, "log", "--reverse", "--format=%H%x1f%cI%x1f%s",
+                      "-S", first, "--", rel)
     if not lines or lines[0].count("\x1f") != 2:
         return None
     commit, date, subject = lines[0].split("\x1f", 2)
     pr = None
-    for merge in _git_lines(state["root"], "log", "--merges", "--ancestry-path", "--reverse",
-                            "--format=%H %s", "%s..HEAD" % commit) or []:
+    for merge in git_lines(files.root, "log", "--merges", "--ancestry-path", "--reverse",
+                           "--format=%H %s", "%s..HEAD" % commit) or []:
         sha, _, merge_subject = merge.partition(" ")
         m = MERGE_PR.match(merge_subject)
-        if m and _brought_in(state["root"], commit, sha):
+        if m and _brought_in(files.root, commit, sha):
             pr = int(m.group(1))
             break
     if pr is None:
@@ -532,13 +532,17 @@ def _coverage(state, results):
     return out, [u["unit"] for u in failed]
 
 
+def changed_files(root, hashes):
+    return sorted(rel for rel, digest in hashes.items()
+                  if sha256(os.path.join(root, *rel.split("/"))) != digest)
+
+
 def merge(run):
     """Returns (state, files, draft, extras): the inspect draft, and the extras dropped,
     failed_units and changed_files."""
     state, files, results = review(run)
     dropped = sum(r["dropped"] for r in results.values())
-    changed = sorted(rel for rel, digest in state["hashes"].items()
-                     if sha256(os.path.join(state["root"], *rel.split("/"))) != digest)
+    changed = changed_files(state["root"], state["hashes"])
     lint_findings = [dict(f) for f in state["lint"]["findings"]]
     lint_places = {(f["check"], loc["file"], loc["line"])
                    for f in lint_findings for loc in f["locations"]}
@@ -552,13 +556,13 @@ def merge(run):
     kept, files_read = [], set()
     for f in inspected:
         for loc in f["locations"]:
-            loc["line"] = _line(files.text(loc["file"]), loc["quote"])
+            loc["line"] = line_of(files.text(loc["file"]), loc["quote"])
             if loc["file"] not in state["hashes"]:
                 files_read.add(loc["file"])
         if _overlaps(f, lint_places):
             dropped += 1
             continue
-        f["origin"] = _origin(state, files, f["locations"][0])
+        f["origin"] = trace_origin(files, f["locations"][0])
         kept.append(report.redact_finding(f))
     in_place = {f["derived_from"] for f in kept if f["derived_from"] == report.finding_id(f)}
     for f in lint_findings:

@@ -15,7 +15,7 @@ Requires Python 3.9 or later (standard library only). git is optional: outside a
 
 ## Status
 
-v1 (`lint`, `inspect` and `audit`) is complete, and v2 has started with `apply`; `ablate` and `probe` are not available yet. The design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
+v1 (`lint`, `inspect` and `audit`) is complete, and v2 has started with `apply` and `probe`; `ablate` is not available yet. The design is in [#42](https://github.com/mach3/claude-plugins/issues/42), and the plan in [#51](https://github.com/mach3/claude-plugins/issues/51).
 
 ## Skills
 
@@ -52,9 +52,28 @@ Severity and kind are fixed per check, not chosen by the judge. Each finding's `
 
 `scripts/inspection.py` runs in three steps: `prepare DIR` writes a run directory with one prompt per unit, `check RUN` validates the judges' replies so a unit can be sent back once, and `finish RUN` writes the report. `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
 
+### `/harness-keeper:probe`
+
+Tests whether a skill can be read in more than one way. One read-only subagent writes situations for the skill, three others say independently what they would do in them, and a fifth compares the answers. The subagents are the plugin's `prober` agent, which has only Read.
+
+| Check | What it finds |
+|---|---|
+| C16 | Ambiguity: lines the readers followed differently, or that left a point open which at least two of them had to fill in, when the other reading would change the result |
+| C17 | Boundary: a "do not use this for …" that leaves unclear on which side a plausible situation falls |
+
+Both are always a `warning`. Each finding quotes the lines and carries the scenario and the three answers. A difference that is only wording, comes from a fact the scenario left out, or is settled by another Markdown file of the harness is no finding; the last two are listed as dismissed, with the reason.
+
+**No finding is not proof that a skill is clear.** The readers are the same model and can misread a line the same way, so the report says "no ambiguity found in N scenarios", counting only the scenarios that were judged. Scenarios differ from run to run, so the same ambiguity can also come back under another ID.
+
+`/harness-keeper:probe` takes skills by directory name or path. Without names it takes those with uncommitted changes first, then the most recently committed. One run probes at most 10 skills, with 1 to 3 scenarios each; the report lists every skill that was not probed, with the reason. Skills that stay unchanged for long can keep missing the limit, so name them once in a while. Only `SKILL.md` files of the project are probed, not commands or agents.
+
+Up to 5 skills share one batch of 5 subagents: one, then three at once, then one. In a check with three small skills, a batch took about 67,000 subagent tokens and three minutes. A reply that breaks the format is sent back once, which adds one subagent. The probers read copies made at the start, and a skill that changes during the run counts as not probed. `omitClaudeMd` in the `prober` agent keeps the user's `CLAUDE.md` from the readers in Claude Code 2.1.271 or later; before that, it can influence their answers.
+
+`scripts/probe.py` runs in three steps: `prepare DIR [SKILL...]` copies the skills into a run directory, `next RUN` prints the subagents to launch now, until there is none, and `finish RUN` writes the report. `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
+
 ### `/harness-keeper:audit`
 
-Runs inspect (which runs lint's checks), groups the findings that one change fixes, and writes one report with those groups. Then it shows every issue draft in full and asks once: file them all, fix the findings now with [`apply`](#harness-keeperapply), or do nothing. Nothing is filed without that answer, and the choice to fix is offered whether or not there is anything to file. It never changes the harness. Besides git, the only program the scripts start is gh, for read-only calls; the issues are created by the skill itself, one `gh api` call per draft, so the user's own permission rules apply to them.
+Runs probe on up to 10 skills, without asking, and inspect (which runs lint's checks), groups the findings that one change fixes, and writes one report with those groups. Then it shows every issue draft in full and asks once: file them all, fix the findings now with [`apply`](#harness-keeperapply), or do nothing. Nothing is filed without that answer, and the choice to fix is offered whether or not there is anything to file. It never changes the harness. Besides git, the only program the scripts start is gh, for read-only calls; the issues are created by the skill itself, one `gh api` call per draft, so the user's own permission rules apply to them.
 
 How it files depends on the project:
 
@@ -81,7 +100,7 @@ Each issue body ends with its findings as JSON, in a collapsed block:
 
 The JSON is one line, with `<`, `>`, `&` and `` ` `` escaped, so the block cannot be broken by a quote. A body longer than GitHub's 65,536 characters is split into issues titled `(1/n)`, `(2/n)`; a single finding longer than that stays in the report only.
 
-`scripts/audit.py` runs after inspection.py's `prepare` and `check`: `merge RUN` merges the findings and looks up the open issues, and `finish RUN` repairs the groups the model wrote, writes the report, and writes the drafts into `<report>.issues/` beside it (`<n>.md` for reading, and `<n>.json`, the request body for GitHub, in `github` mode). `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
+`scripts/audit.py` runs after inspection.py's `prepare` and `check`: `merge RUN [PROBE_RUN]` merges the findings of both runs and looks up the open issues, and `finish RUN` repairs the groups the model wrote, writes the report, and writes the drafts into `<report>.issues/` beside it (`<n>.md` for reading, and `<n>.json`, the request body for GitHub, in `github` mode). `finish` exits 0 when the report shows no `error` finding, 1 when it shows one, and 2 when no report was written.
 
 ### `/harness-keeper:apply`
 
@@ -97,9 +116,9 @@ Each finding gets one status before anything is planned:
 
 | Status | When | Fixed |
 |---|---|---|
-| `holds` | lint reports it again, or every quote `inspect` gave is still in its file | yes |
-| `changed` | Some of `inspect`'s quotes are gone, but every file it quoted is there | yes, if the problem is still there |
-| `stale` | lint no longer reports it, none of `inspect`'s quotes is left, or a file it quoted is gone. An S2 or P6 finding from an issue is stale too when its entry moved in its list: run `audit` again | no |
+| `holds` | lint reports it again, or every quote `inspect` or `probe` gave is still in its file | yes |
+| `changed` | Some of the quotes `inspect` or `probe` gave are gone, but every file quoted is there | yes, if the problem is still there |
+| `stale` | lint no longer reports it, none of the quotes `inspect` or `probe` gave is left, or a file quoted is gone. An S2 or P6 finding from an issue is stale too when its entry moved in its list: run `audit` again | no |
 | `unchecked` | lint's check could not run this time | no |
 | `manual` | See below | no, the steps are shown |
 | `unjudged` | A C13 candidate `inspect` has not judged | no |
@@ -113,7 +132,7 @@ These stay `manual`:
 
 A fix can edit only harness files, including a file in the project that one of them is a symlink to, and create files only under `.claude/`. For files that can change what Claude Code may run (settings, `.mcp.json`, hook and skill scripts, scripts and `package.json` files `CLAUDE.md` imports, and the frontmatter and load-time commands of skills, commands and agents), the question shows the exact lines. Files git cannot restore (untracked, with uncommitted changes, or outside git) are copied before the question to a backup directory in the session's scratchpad, which is temporary. When a file changes before a revised plan is accepted, the new text goes to a second directory and the first copy stays.
 
-Afterwards lint runs again for lint's findings, and one read-only `inspector` judges `inspect`'s findings without being told what changed. Each approved finding ends as `gone`, `remains` or `unchecked`; what remains is corrected once, and so is JSON the edits left unparsable. Problems lint shows only since the edits, and files changed outside the plan, are reported but not touched. For a lint finding, `gone` means that lint no longer reports it.
+Afterwards lint runs again for lint's findings, and one read-only `inspector` judges `inspect`'s findings without being told what changed. For `probe`'s findings, three new readers get the same scenario and the skill as it is now, and then one comparer says whether the point is still there. Each approved finding ends as `gone`, `remains` or `unchecked`; what remains is corrected once, and so is JSON the edits left unparsable. Problems lint shows only since the edits, and files changed outside the plan, are reported but not touched. For a lint finding, `gone` means that lint no longer reports it. For a `probe` finding, it means that in that one situation the new readers no longer differ on the point or have to fill it in, or that a harness file now settles it; three readers can also agree by chance.
 
 `scripts/apply.py` runs in three steps: `prepare DIR SOURCE` classifies the findings into a run directory, `plan RUN` checks the planned fixes and makes the backups, and `verify RUN N...` judges the approved fixes. Each exits 0, or 2 when it could not run. It never edits the harness, and besides git it starts only gh, for one read-only call.
 
@@ -134,7 +153,8 @@ The plugin never edits `.gitignore`. When the reports directory is not ignored, 
 | `scripts/report.py` | Validates a draft report, gives each finding a stable ID, writes the pair, and finds the latest report (`write`, `latest`) |
 | `scripts/lint.py` | Runs the checks in `scripts/lint_checks/` and writes a `lint` report |
 | `scripts/inspection.py` | Prepares inspect's units, checks the judges' replies, and writes an `inspect` report; the checks the judges apply are in `scripts/inspect_checks.md` |
-| `scripts/audit.py` | Merges an inspect run with the open GitHub issues, and writes an `audit` report and its issue drafts |
+| `scripts/probe.py` | Copies the skills to probe, builds each prober's prompt, checks the replies, and writes a `probe` report; the probers' instructions are in `scripts/probe_prompts.md` |
+| `scripts/audit.py` | Merges an inspect run and a probe run with the open GitHub issues, and writes an `audit` report and its issue drafts |
 | `scripts/apply.py` | Checks which findings of a report or issue still hold, checks the planned fixes and backs files up, and judges the findings again after the edits |
 
 The plugin's PreToolUse hook lets a skill run its own scripts without a permission prompt in later turns.
