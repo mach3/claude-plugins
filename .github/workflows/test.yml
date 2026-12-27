@@ -42,6 +42,10 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: plugins/house-keeper/tests
         run: python3 -m unittest -v
+      - name: spec-from-code
+        if: ${{ !cancelled() }}
+        working-directory: plugins/spec-from-code/tests
+        run: python3 -m unittest -v
       - name: worktree
         if: ${{ !cancelled() }}
         working-directory: plugins/worktree/tests

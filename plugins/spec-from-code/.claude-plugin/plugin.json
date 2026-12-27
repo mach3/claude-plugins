@@ -1,0 +1,11 @@
+{
+  "name": "spec-from-code",
+  "description": "Skills that recover specifications from existing code: map (list the features with their entry points and a suggested order) and clarify (write the specification of one feature, keep facts, guesses and unknowns apart, and record what people decide about it)",
+  "author": {
+    "name": "mach3"
+  },
+  "homepage": "https://github.com/mach3/claude-plugins",
+  "repository": "https://github.com/mach3/claude-plugins",
+  "license": "MIT",
+  "keywords": ["specification", "reverse-engineering", "legacy", "documentation", "handover", "quint"]
+}

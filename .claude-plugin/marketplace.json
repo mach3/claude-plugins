@@ -32,6 +32,12 @@
       "category": "development"
     },
     {
+      "name": "spec-from-code",
+      "source": "./plugins/spec-from-code",
+      "description": "Skills that recover specifications from existing code: map (list the features with their entry points and a suggested order) and clarify (write the specification of one feature, keep facts, guesses and unknowns apart, and record what people decide about it)",
+      "category": "development"
+    },
+    {
       "name": "worktree",
       "source": "./plugins/worktree",
       "description": "Skills for working in git worktrees",
