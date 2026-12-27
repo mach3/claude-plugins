@@ -80,7 +80,8 @@ with the number in `facts.pr`. Take the first that applies:
    is not the login `gh api user -q .login` prints → no record is kept on it, so do not look for one.
    When this conversation holds a `/flow:review` report on it, say that the review is done and name no
    next step, as `/flow:review` does; otherwise name `/flow:review <number>`. When either call fails,
-   say so and go on with 2.
+   show its error and name no next step; when this conversation holds a report that item 2
+   describes, say that its findings are not handled yet.
 2. This conversation holds a `/flow:review` report on it with a finding to handle that is not handled
    yet, as that section defines both → `/flow:revise`, whether or not there is a record.
 3. Otherwise → look for a record, and take the step **Next step from the record** gives there:

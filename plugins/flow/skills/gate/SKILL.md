@@ -236,8 +236,8 @@ and `/flow:revise` updates them; they follow this section.
     left out because only a live run or reading can check it: a plain bullet in the verification
     section says how it was checked or that it was not, unless a criterion's entry there already does;
   - limits the agent accepted that neither the user, the issue nor its plan decided;
-  - a **pending decision**: one the user has made that needs a change to the code or tests not made
-    yet. Its text records the decision and that the change is pending.
+  - a **pending decision**: one the user has made that needs a change to the code, the tests or an
+    issue body not made yet. Its text records the decision and that the change is pending.
 
 Anything else the user, the issue or its plan has decided, scope exclusions included, goes in neither
 section; it belongs in `Design Decisions`. A skill that writes an item and cannot tell whether it belongs in
