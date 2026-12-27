@@ -52,7 +52,7 @@ Returns the session to the directory it was in before it entered the worktree, w
 
 Removes the worktree the session is in, and its branch:
 
-1. Checks the worktree: it stops when there are uncommitted or untracked files (counted even when `status.showUntrackedFiles` is `no`) or initialised submodules, a detached HEAD, or when it is the main worktree. The session stays where it is
+1. Checks the worktree: it stops when there are uncommitted or untracked files (counted even when `status.showUntrackedFiles` is `no`), initialised submodules, the git directory a deinitialised submodule left behind, or a detached HEAD, or when it is the main worktree. The session stays where it is
 2. Returns the session with `ExitWorktree` and `keep`. That also releases the lock Claude Code holds on a worktree it created. When the directory the session was started in no longer exists, it does not call `ExitWorktree`, and when `ExitWorktree` still leaves the session in the worktree, it does not go on to step 3. In both cases it removes nothing and gives the commands to remove the worktree and its branch from the main checkout after the session ends, with `git worktree unlock` when the lock is this session's or names no running process; for a lock that names another running process, it gives no commands
 3. Runs `skills/exit/bin/worktree_remove.py`, which asks for your permission. It removes nothing when the branch has commits that `git branch -d` would refuse to lose, judged against the branch's upstream when that ref exists and otherwise against HEAD of the directory the session returned to. Otherwise it runs `git worktree remove` and `git branch -d`
 
@@ -66,7 +66,7 @@ Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied
 |---|---|
 | `skills/setup/scripts/worktree_files.py` | `scan` lists the candidates with their status (`new`, `same`, `differs`, `blocked`), a masked summary of each difference, and what it skipped and why. `copy` creates new files exclusively, and replaces a differing file only with `--overwrite` and the content hash shown to you, after a backup into the worktree's git directory; the new contents are staged there too, never in the working tree |
 | `skills/setup/scripts/setup_steps.py` | Lists the setup commands the files at the worktree root call for |
-| `skills/exit/scripts/worktree_check.py` | Read-only: the current worktree's path and branch, its uncommitted and untracked files, and its initialised submodules; refuses the main worktree and a detached HEAD |
+| `skills/exit/scripts/worktree_check.py` | Read-only: the current worktree's path and branch, its uncommitted and untracked files, its initialised submodules, and the git directory a deinitialised one left behind; refuses the main worktree and a detached HEAD |
 | `scripts/session_dirs.py` | Read-only: the directory the session was started in, where `ExitWorktree` returns, and whether it is in a linked worktree or gone; the current worktree, and whether its lock is this session's, another running process's, or stale. It reads the session's transcript, an internal Claude Code format, and reports `unknown` when it cannot |
 | `scripts/worktree_list.py` | Not run on its own: the parser of `git worktree list --porcelain -z` that `worktree_files.py` and `worktree_check.py` share |
 | `skills/exit/bin/worktree_remove.py` | From outside the worktree: refuses when it is dirty or its branch has unmerged commits, otherwise runs `git worktree remove` and `git branch -d`, never forced |
