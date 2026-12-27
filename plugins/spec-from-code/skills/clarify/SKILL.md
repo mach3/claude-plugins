@@ -38,7 +38,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py find
 
 - **One entry in `directories`**: use it, without asking.
 - **Several**: use the one that holds the matched feature, or ask, and pass it with `--dir`.
-- **None**: use `default`. But when `default_has_markdown` is true or `candidates` is not empty, the project already keeps specifications of its own: ask once where to save, offering `default` and the candidates, and pass the answer with `--dir`.
+- **None**: use `default`. But when `default_has_markdown` is true or `candidates` is not empty, the project already keeps specifications of its own: ask once where to save, offering `default` and the candidates, and pass the answer with `--dir`. When `not_downloaded_count` is above 0, git has not downloaded that many Markdown files a sparse checkout leaves out, and `not_downloaded` holds the first 50: a document of this plugin among them is not listed, so ask whether there is one, and where, before you use `default`.
 
 ## 2. Prepare
 
@@ -70,10 +70,10 @@ Fill every section of the format:
 - State the assumptions a reader without the code would need: how many participants act at once, how they communicate, whether messages can repeat or arrive out of order, and what is assumed about time. What the code does not show is a `U` item.
 - Record behavior that looks wrong as it is, with `Suspected bug:`.
 - Propose, as `P` candidates, the properties the feature seems to rely on. `Based on:` lists every operation that could break the property, not only the one that upholds it.
-- For `Ask:`, suggest the people git names for the related lines, followed by `(suggested from git history)`, or a role. Write `unknown` rather than inventing one:
+- For `Ask:`, suggest the people git names for the related lines, followed by `(suggested from git history)`, or a role. Write `unknown` rather than inventing one. `<path>` is relative to the current directory, not to the repository:
 
   ```bash
-  git log -5 --format=%an <commit> -- ':/<path>'
+  git log -5 -s --format=%an -L '<first>,<last>:<path>' <commit>
   ```
 
 - In `coverage`, point each topic at the items that describe it, or say where you looked.
@@ -86,7 +86,7 @@ Read the draft. When the user's message already answers or decides something, re
 
 - **Answer**: fill `Answer:` of the `U` item. When it reveals behavior of the code the document lacks, read that code under `source_root`, add it as `B` items, and name them in the item's `Related:`. Update what they affect too: the transitions of a state, `coverage`, and the `Based on:` of a property they could break. When the code at `commit` does not show what the answer says, record the answer as given and add the contradiction as a new `U` item. When the commit is gone, change nothing but the `U` item: the behavior stays in the answer.
 - **Keep, change or drop**: fill `Decision:`, and `Target:` for `change`; ask what it should become when the user did not say. One statement may cover many items ("keep all except B-012"): run `check` as in step 5, apply it to the IDs in `open.undecided_behavior` that are not in `open.pending` (they are printed even when `check` exits 1), and list the resulting IDs in the reply. Replace an existing `Decision:`, stamped or typed by hand, only when the user names that item; otherwise leave it, and say which ones were left.
-- **Properties and intent**: before you set `confirmed`, show the item's exact statement and get an explicit yes for it. A general "looks good" to the document confirms nothing; one yes covers several items only when all their statements were shown. When the person corrects the wording, change the statement and show it again.
+- **Properties and intent**: before you set `confirmed`, show the item's exact statement and get an explicit yes for it. A general "looks good" to the document confirms nothing; one yes covers several items only when all their statements were shown. When the person corrects the wording, change the statement and show it again. When step 5 of an earlier run set this item's `Status:` back and added a `U` item asking whether it stands, the same reply settles that `U` item: fill its `Answer:` with what the person said, and stamp it too, also when the reply leaves the first item's `Status:` as it is and there is nothing to stamp there.
 
 `By:` is the person who decided. When the user passes on somebody else's answer, it is that person. Never take the name from git settings. When it is not clear, set `Stamp: pending` on the `Decision:` or `Answer:` instead of stamping it, leave a `Status:` as it was, and ask in step 8. `On:` is the day they decided, or today.
 
@@ -106,7 +106,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py check <run>
 
 Exit 1 means `errors` is not empty. Fix the draft and check again until it exits 0. These are not yours to settle:
 
-- **A decision without its stamp, or whose text changed after it was stamped**: somebody edited the file by hand, or this run changed the text under a decision. Set `Stamp: pending` on a `Decision:` or `Answer:`, and keep what was typed. A `Status:` cannot be pending: set it back to `inferred` or `candidate`, remove its `By:`, `On:` and `Stamp:`, and add a `U` item that quotes what it said, asks whether it stands, and names the item in `Related:`, so that the claim is not lost. Step 8 asks the user about both.
+- **A decision without its stamp, or whose text changed after it was stamped**: somebody edited the file by hand, or this run changed the text under a decision. Set `Stamp: pending` on a `Decision:` or `Answer:`, and keep what was typed, even when it is incomplete, such as `change` without a `Target:`. A `Status:` cannot be pending: set it back to `inferred` or `candidate`, remove its `By:`, `On:` and `Stamp:`, and add a `U` item that quotes what it said, asks whether it stands, and names the item in `Related:`, so that the claim is not lost. Step 8 asks the user about both.
 - **A decision in `lost_decisions`**, which `check` prints beside `errors`: it was stamped before this run and is not any more. Put it back as it was, unless step 4 changed it because of what the user said, or this step set it to pending or back. Name those in the report.
 - **An ID that `check` reports as missing from the draft or used twice**: restore the missing item from the project's file or its committed version. For a duplicate, ask the user which item keeps the number.
 
@@ -118,7 +118,7 @@ Skip this step when `changed_items`, which holds only `B` and `I` items, is empt
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py excerpts <run> <ID>...
 ```
 
-Launch one `spec-from-code:verifier` agent in the foreground. Its prompt holds `source_root`, the path of the draft, the IDs in `changed_items`, and the excerpts pasted in. Do not add what you expect it to find.
+Launch one `spec-from-code:verifier` agent in the foreground. Its prompt holds `source_root`, the path of the draft, the IDs in `changed_items`, and the excerpts pasted in exactly as printed, never summarized. Do not add what you expect it to find.
 
 When it replies `CANNOT READ` for the draft, launch it again with the items' full text pasted in. When it does for `source_root`, do its checks yourself, following its instructions in `${CLAUDE_PLUGIN_ROOT}/agents/verifier.md`, and say in the report that no independent check ran.
 
@@ -128,7 +128,7 @@ Otherwise check each of its points against the code before you act on it, then:
 - **unclear**: put the open part into a `U` item, and cut the original down to what the code shows, or retire it as above when nothing is left.
 - **missing**: add the behavior.
 
-Run `check` again, and send only the items this changed to a new verifier, once. Treat what it still does not call supported as unclear, without sending it a third time, and run `check` again.
+Run `check` again, print the excerpts of only the items this changed, and send those to a new verifier in the same way, once. Treat what it still does not call supported as unclear, without sending it a third time, and run `check` again.
 
 ## 7. Save
 
@@ -156,7 +156,7 @@ The purpose is `handover`, `replacement` or `verification`: from the argument, o
 Then ask, in the same message:
 
 - **Unknowns**: the first ones in `open.unanswered` that are not in `open.pending`. It lists those that block most other items first; ask at most four. Give each its ID, the question, and what depends on it, so that it can be answered without opening the document. Skip one step 5 added for a set-back `Status:`, asked below, and one the user already said they cannot answer in this session, and take the next. "I don't know" leaves an item open.
-- **Decisions to confirm**: besides those four, every item in `open.pending`, and every `U` item step 5 added for a `Status:` it set back, each with the full text of the item it is about. Ask whether the decision stands and whose it is.
+- **Decisions to confirm**: besides those four, every item in `open.pending`, and every `U` item step 5 added for a `Status:` it set back, each with the full text of the item it is about. Ask whether the decision stands and whose it is, and for what an incomplete one lacks.
 
 End with how to go on: reply here, or run `/spec-from-code:clarify <slug>` later with the answers or decisions.
 

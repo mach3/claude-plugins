@@ -20,7 +20,7 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py find
 
 - **One entry in `directories`**: use it, without asking.
 - **Several**: ask which part of the repository to map, and pass its directory with `--dir`.
-- **None**: use `default`. But when `default_has_markdown` is true or `candidates` is not empty, the project already keeps specifications of its own: ask once where to save, offering `default` and the candidates, and pass the answer with `--dir`.
+- **None**: use `default`. But when `default_has_markdown` is true or `candidates` is not empty, the project already keeps specifications of its own: ask once where to save, offering `default` and the candidates, and pass the answer with `--dir`. When `not_downloaded_count` is above 0, git has not downloaded that many Markdown files a sparse checkout leaves out, and `not_downloaded` holds the first 50: a document of this plugin among them is not listed, so ask whether there is one, and where, before you use `default`.
 
 ## 2. Prepare
 

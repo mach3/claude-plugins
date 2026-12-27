@@ -1,6 +1,8 @@
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -124,6 +126,9 @@ A legend.
 """
 
 
+GIT_VERSION = tuple(int(n) for n in re.findall(r"\d+", git(".", "version"))[:2])
+
+
 class SpecDocTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -218,6 +223,8 @@ class SpecDocTest(unittest.TestCase):
             "section rules appears twice": ("<!-- contracts -->", "<!-- rules -->"),
             "I-001 does not belong in section contracts":
                 ("<!-- contracts -->\n", "<!-- contracts -->\n\n### I-001: x\n"),
+            "U-009 does not belong in section contracts":
+                ("<!-- contracts -->\n", "<!-- contracts -->\n\n### U-009: x\n"),
             "text outside an item in section contracts":
                 ("<!-- contracts -->\n", "<!-- contracts -->\n\nA fact.\n"),
             "text after the fields": ("- Transitions: pending to paid\n",
@@ -399,6 +406,24 @@ class SpecDocTest(unittest.TestCase):
         self.call("stamp", prepared["run"], "P-001")
         self.assertEqual(self.check_errors(prepared), [])
 
+    def test_each_kind_of_decision_settles_its_item(self):
+        self.saved()
+        bug, inferred = "- Suspected bug: charges twice", "- Status: inferred"
+        for ident, old, new, undecided in (
+                ("B-002", bug, "- Decision: keep", "undecided_behavior"),
+                ("B-002", bug, "- Decision: drop", "undecided_behavior"),
+                ("B-002", bug, "- Decision: change\n- Target: charge once", "undecided_behavior"),
+                ("I-001", inferred, "- Status: confirmed", "undecided_intent"),
+                ("I-001", inferred, "- Status: rejected", "undecided_intent"),
+                ("P-001", "- Status: candidate", "- Status: rejected", "candidate_properties")):
+            with self.subTest(ident=ident, decision=new):
+                prepared = self.prepare()
+                self.edit(prepared, (old, new + "\n- By: Ann\n- On: 2026-01-02"))
+                self.call("stamp", prepared["run"], ident)
+                result = self.call("check", prepared["run"])
+                self.assertEqual(result["stamped"], [ident])
+                self.assertNotIn(ident, result["open"][undecided])
+
     def test_a_decision_needs_a_person_and_a_date(self):
         self.assertError("confirmed without By:, On:, Stamp:",
                          ("- Status: candidate", "- Status: confirmed"))
@@ -406,6 +431,8 @@ class SpecDocTest(unittest.TestCase):
                          ("- Status: candidate", "- Status: confirmed\n- On: 2026-02-30"))
         self.assertError("By: without a decision",
                          ("- Status: candidate", "- Status: candidate\n- By: Ann"))
+        self.assertError("Target: without a decision",
+                         ("- Suspected bug: charges twice", "- Target: charge once"))
         prepared = self.draft(("- Status: candidate", "- Status: confirmed\n- By: Ann"))
         self.assertIn("P-001 has no decision", self.call("stamp", prepared["run"], "P-001", code=2))
         self.edit(prepared, ("- By: Ann", "- On: 2026-01-02"))
@@ -493,6 +520,23 @@ class SpecDocTest(unittest.TestCase):
         self.assertError("Status: cannot be pending",
                          ("- Status: candidate", "- Status: confirmed\n- Stamp: pending"))
 
+    def test_pending_keeps_an_incomplete_decision_until_it_is_stamped(self):
+        bug = "- Suspected bug: charges twice"
+        for typed, error in (("- Decision: change", "Target: goes with"),
+                             ("- Decision: fix later", "Decision: must be keep or change or drop"),
+                             ("- Decision: keep\n- Target: x", "Target: goes with"),
+                             ("- Decision: keep\n- By: Ann\n- On: last week",
+                              "On: must be a date")):
+            with self.subTest(typed=typed):
+                self.assertError(error, (bug, typed))
+                prepared = self.draft((bug, typed + "\n- Stamp: pending"))
+                self.assertEqual(self.check_errors(prepared), [])
+        prepared = self.draft((bug, "- Decision: change\n- By: Ann\n- On: 2026-01-02\n"
+                                    "- Stamp: pending"))
+        self.call("stamp", prepared["run"], "B-002")
+        self.assertEqual(self.check_errors(prepared),
+                         ["Target: goes with Decision: change, and only with it"])
+
     def test_target_goes_with_change(self):
         decided = "- By: Ann\n- On: 2026-01-02\n"
         evidence = "- Evidence: `src/a.ts:1-3`\n"
@@ -521,7 +565,8 @@ class SpecDocTest(unittest.TestCase):
         prepared = self.draft(("- Related: B-002", "- Related: B-002" + answer))
         self.call("stamp", prepared["run"], "U-001")
         self.call("finish", prepared["run"])
-        stamp = re.search(r"\n- Stamp: \w+", read(self.path("docs/specs/checkout.md"))).group(0)
+        saved = read(self.path("docs/specs/checkout.md"))
+        stamp = re.search(r"\n- Stamp: \w+", saved).group(0)
         for name, change, expected in (("kept", ("", ""), []),
                                        ("dropped", (answer + stamp, ""), ["U-001"]),
                                        ("pending", (stamp, "\n- Stamp: pending"), ["U-001"])):
@@ -530,6 +575,10 @@ class SpecDocTest(unittest.TestCase):
                 self.edit(prepared, change)
                 result = self.call("check", prepared["run"])
                 self.assertEqual(result["lost_decisions"], expected)
+                finished = run(SPEC_DOC, "finish", prepared["run"], cwd=self.repo)
+                self.assertEqual("no longer stamped" in finished.stderr, bool(expected))
+                self.assertEqual("U-001" in finished.stderr, bool(expected))
+                self.write("docs/specs/checkout.md", saved)
         prepared = self.prepare()
         text = read(prepared["draft"])
         item = re.search(r"### U-001.*?(?=## Properties)", text, re.S).group(0)
@@ -705,6 +754,22 @@ class SpecDocTest(unittest.TestCase):
         head = self.commit()
         self.assertEqual(self.prepare("login")["commit"], head)
 
+    def test_a_document_moved_or_deleted_without_a_commit_is_not_a_source_change(self):
+        base = self.with_origin()
+        git(self.repo, "switch", "-q", "-c", "docs")
+        self.saved()
+        self.commit()
+        os.makedirs(self.path("specs"))
+        os.rename(self.path("docs/specs/checkout.md"), self.path("specs/checkout.md"))
+        self.assertEqual(self.prepare("login")["commit"], base)
+        os.remove(self.path("specs/checkout.md"))
+        prepared = self.prepare("login")
+        self.assertEqual((prepared["commit"], prepared["source_root"]), (base, self.repo))
+        self.saved(slug="login")
+        git(self.repo, "add", "docs/specs/login.md")
+        os.remove(self.path("docs/specs/login.md"))
+        self.assertEqual(self.prepare("payment")["uncommitted"], [])
+
     def test_a_shallow_clone_can_still_record_an_answer(self):
         cited = git(self.repo, "rev-parse", "HEAD")
         self.commit()
@@ -821,6 +886,50 @@ class SpecDocTest(unittest.TestCase):
         prepared = self.prepare()
         self.assertTrue(os.path.exists(os.path.join(prepared["source_root"], "other", "b.ts")))
 
+    def test_a_document_left_out_by_a_sparse_checkout_is_not_new(self):
+        self.fill_in("design/specs")
+        self.commit()
+        git(self.repo, "sparse-checkout", "set", "src")
+        for args in ((), ("--dir", "design/specs")):
+            with self.subTest(args=args):
+                self.assertIn("design/specs/checkout.md is in the repository but not checked out",
+                              self.prepare("checkout", *args, code=2))
+        found = self.call("find")
+        self.assertEqual(found["directories"], ["design/specs"])
+        self.assertEqual([d["slug"] for d in found["documents"]], ["checkout"])
+        self.assertIn("not checked out", found["documents"][0]["error"])
+        self.assertEqual(self.prepare("login")["document"], "design/specs/login.md")
+        self.assertTrue(self.prepare("checkout", "--dir", "other/specs")["new"])
+
+    def test_a_file_left_out_by_a_sparse_checkout_is_seen_like_one_on_disk(self):
+        self.write("docs/specs/login.md", "# Ours\n")
+        self.saved()
+        document = read(self.path("docs/specs/checkout.md"))
+        os.rename(self.path("docs/specs/checkout.md"), self.path("docs/specs/payment.md"))
+        self.commit()
+        git(self.repo, "sparse-checkout", "set", "src")
+        self.assertIn("docs/specs/login.md is in the repository but not checked out",
+                      self.prepare("login", code=2))
+        message = self.prepare("checkout", code=2)
+        self.assertIn("docs/specs/payment.md already holds the feature checkout", message)
+        self.assertIn("docs/specs/payment.md is in the repository but not checked out", message)
+        self.write("docs/specs/checkout.md", document)
+        self.assertRegex(self.prepare("checkout", code=2),
+                         "both hold .*docs/specs/payment.md is in the repository but not checked")
+
+    @unittest.skipIf(GIT_VERSION < (2, 45), "git honors GIT_NO_LAZY_FETCH from 2.45")
+    def test_looking_for_documents_does_not_download_files_left_out_by_a_sparse_checkout(self):
+        self.write("notes/a.md", "# A\n")
+        self.commit()
+        git(self.repo, "config", "uploadpack.allowFilter", "true")
+        origin, clone = os.path.join(self.tmp, "origin"), os.path.join(self.tmp, "clone")
+        git(self.tmp, "clone", "-q", "--sparse", "--filter=blob:none", "file://" + self.repo, clone)
+        git(clone, "sparse-checkout", "set", "src")
+        os.rename(self.repo, origin)
+        found = self.call("find", cwd=clone)
+        self.assertEqual((found["documents"], found["not_downloaded"], found["not_downloaded_count"]),
+                         ([], ["notes/a.md"], 1))
+
     def test_a_later_run_keeps_the_commit_and_names_changed_files(self):
         commit = self.saved()["commit"]
         self.write("src/a.ts", "short\n")
@@ -881,6 +990,19 @@ class SpecDocTest(unittest.TestCase):
             "=== I-001: One charge", "--- `%s`" % head, "init"]))
         self.assertIn("B-009 is not in the draft",
                       self.call("excerpts", prepared["run"], "B-009", code=2))
+
+    def test_several_cited_files_are_each_read_whole(self):
+        self.write("src/b.ts", "")
+        self.write("src/c.ts", "one\n\ntwo")
+        self.write("src/d.ts", "last\n")
+        self.commit()
+        prepared = self.draft(("`src/a.ts:4`", "`src/b.ts:1`"), ("`src/a.ts:5-6`", "`src/c.ts:1-3`"),
+                              ("`src/a.ts:7`", "`src/d.ts:1`"))
+        self.assertEqual(self.check_errors(prepared),
+                         ["src/b.ts has 0 lines, so 1-1 cannot be cited"])
+        result = run(SPEC_DOC, "excerpts", prepared["run"], "B-002", "I-001", cwd=self.repo)
+        self.assertIn("1\tone\n2\t\n3\ttwo\n", result.stdout)
+        self.assertIn("1\tlast\n", result.stdout)
 
     def test_excerpts_read_japanese_encodings(self):
         for encoding in ("utf-8", "cp932", "euc_jp"):
@@ -958,6 +1080,63 @@ class SpecDocTest(unittest.TestCase):
         self.assertEqual(prepared["source_root"], self.repo)
         result = run(SPEC_DOC, "finish", prepared["run"], cwd=self.repo)
         self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_earlier_runs_in_the_repository_are_neither_documents_nor_source(self):
+        self.scratch = self.path("tmp")
+        os.makedirs(self.scratch)
+        self.write("src/a.ts", CODE + "more\n")
+        self.assertNotEqual(self.draft()["source_root"], self.repo)
+        git(self.repo, "checkout", "-q", "--", ".")
+        self.saved()
+        self.assertEqual([d["path"] for d in self.call("find")["documents"]],
+                         ["docs/specs/checkout.md"])
+        prepared = self.prepare("login")
+        self.assertEqual((prepared["document"], prepared["source_root"], prepared["uncommitted"]),
+                         ("docs/specs/login.md", self.repo, []))
+
+    @unittest.skipUnless(shutil.which("rg"), "needs ripgrep")
+    def test_ripgrep_searches_the_exported_source_of_a_run_in_the_repository(self):
+        self.scratch = self.path("tmp")
+        os.makedirs(self.scratch)
+        self.write("src/a.ts", CODE + "more\n")
+        source = self.prepare()["source_root"]
+        self.assertNotEqual(source, self.repo)
+        result = subprocess.run(["rg", "-l", "line 4", source], cwd=self.repo, capture_output=True)
+        self.assertEqual(os.fsdecode(result.stdout).strip(), os.path.join(source, "src", "a.ts"))
+        result = subprocess.run(["rg", "-l", "line 4", "."], cwd=self.repo, capture_output=True)
+        self.assertEqual(os.fsdecode(result.stdout).strip(), "./src/a.ts")
+
+    def test_a_run_only_writes_its_own_document_in_this_repository(self):
+        prepared = self.draft()
+        path = os.path.join(prepared["run"], "state.json")
+        text = read(path)
+        for key, value in (("document", "../checkout.md"), ("document", "src/a.ts"),
+                           ("document", self.path("docs/specs/checkout.md")),
+                           ("slug", "../checkout"), ("root", self.tmp),
+                           ("commit", "--output=" + os.path.join(self.tmp, "written"))):
+            with self.subTest(key=key, value=value):
+                write(path, json.dumps(dict(json.loads(text), **{key: value})))
+                for args in (("finish",), ("check",), ("excerpts",), ("stamp", "B-002")):
+                    self.assertIn("was not made by prepare in this repository",
+                                  self.call(args[0], prepared["run"], *args[1:], code=2))
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        write(path, text)
+        self.call("finish", prepared["run"])
+
+    def test_finish_names_a_directory_that_became_a_symlink(self):
+        prepared = self.draft()
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        os.makedirs(self.path("docs"))
+        for link, target in (("docs/specs", elsewhere), ("docs/specs", elsewhere + "/gone"),
+                             ("docs", elsewhere)):
+            with self.subTest(link=link, target=target):
+                shutil.rmtree(self.path("docs"))
+                os.makedirs(os.path.dirname(self.path(link)), exist_ok=True)
+                os.symlink(target, self.path(link))
+                self.assertIn("docs/specs/checkout.md is now behind a symlink",
+                              self.call("finish", prepared["run"], code=2))
+                self.assertEqual(os.listdir(elsewhere), [])
 
     def test_finish_says_when_git_ignores_the_document(self):
         self.write(".gitignore", "docs/\n")

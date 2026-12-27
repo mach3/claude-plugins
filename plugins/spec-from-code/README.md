@@ -53,7 +53,7 @@ The full format is in [`skills/clarify/format.md`](skills/clarify/format.md).
 - A document describes one commit for its whole life. When the code has changed since, a run says which cited files changed but does not update the document. When that commit no longer exists, answers and decisions can still be recorded, but no new facts.
 - To make that rare, the recorded commit is the one the branch shares with the default branch, unless commits on the branch have changed the source. Uncommitted changes are never in a document; the report names them.
 - A stamp shows that a decision's text has not changed, not that a person made it. The report lists every decision recorded in a run, so check that list.
-- A git repository with at least one commit is required. Files in submodules and behind symlinks cannot be cited.
+- A git repository with at least one commit is required. Files in submodules and behind symlinks cannot be cited. A document that a sparse checkout leaves out has to be checked out before a run can continue it.
 
 ## Script
 

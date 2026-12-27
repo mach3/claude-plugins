@@ -60,7 +60,7 @@ Charges the order's total and marks the order as paid.
 | `properties` | `P` items |
 | `coverage` | One line per topic: `- <topic>: <IDs>` or `- <topic>: none (<where you looked>)` |
 
-The coverage topics are `states`, `operations`, `transactions`, `failures`, `retries`, `concurrency`, `screens`, `apis`, `database`, `batches` and `integrations`, all required.
+The coverage topics are `states`, `operations`, `transactions`, `failures`, `retries`, `concurrency`, `screens`, `apis`, `database`, `batches` and `integrations`, all required. A topic cannot name only withdrawn items: add the item that describes it now, or write `none`.
 
 Except in `scope` and `coverage`, a section holds nothing but items, so that no fact goes without evidence.
 
@@ -80,7 +80,7 @@ IDs are the kind and at least three digits. New ones continue after the highest 
 - **`Steps:`** has no value on its own line. Each step says what it reads and writes, and marks transaction and lock boundaries and the points where another actor can intervene.
 - **`Suspected bug:`** (`B`, optional) says why the behavior looks wrong. Record the behavior itself as it is.
 - **`Based on:`** lists every item the property rests on, including the operations that could break it and the answered `U` items it takes facts from.
-- **`Kind:`** decides **`Tool:`**:
+- **`Tool:`** names what suits the **`Kind:`**. Use the one below unless the project already has another that does the same job; `check` does not compare the two:
 
 | `Kind:` | `Tool:` |
 |---|---|
@@ -99,7 +99,7 @@ A decision is a `Decision:`, an `Answer:`, or a `Status:` of `confirmed` or `rej
 - `On:` the date;
 - `Stamp:` written by `spec_doc.py stamp`, never by hand. It is a digest of the decision and the item's text, so `check` fails when either changes. Only `Tool:`, `Current code:` and `Related:` can change without a new confirmation.
 
-`Stamp: pending` keeps a `Decision:` or `Answer:` that somebody typed and nobody has confirmed. `By:` and `On:` may be missing then, and the item counts as undecided. A `Status:` cannot be pending.
+`Stamp: pending` keeps a `Decision:` or `Answer:` that somebody typed and nobody has confirmed. What was typed may be incomplete then, such as `change` without `Target:` or no `By:` and `On:`, and the item counts as undecided. A `Status:` cannot be pending.
 
 A fact that only a person knows stays in the answered `U` item. Do not copy it into a `B` item, which needs code to cite.
 

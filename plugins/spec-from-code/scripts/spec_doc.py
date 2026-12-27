@@ -108,10 +108,11 @@ class SpecError(Exception):
     pass
 
 
-def run_git(root, *args, env=None, timeout=None):
+def run_git(root, *args, env=None, timeout=None, data=None):
     try:
         return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root,
-                              env=env or GIT_ENV, capture_output=True, timeout=timeout)
+                              env=env or GIT_ENV, capture_output=True, timeout=timeout,
+                              input=data)
     except FileNotFoundError:
         raise SpecError("git is not installed, or the directory %s is gone" % root)
 
@@ -126,6 +127,25 @@ def git(root, *args, **kwargs):
 def git_ok(root, *args, **kwargs):
     result = run_git(root, *args, **kwargs)
     return os.fsdecode(result.stdout).strip() if result.returncode == 0 else None
+
+
+def read_blobs(root, names, env=None):
+    # One git process per file took 9 seconds for 1,000 files; one for all takes 0.1.
+    if not names:
+        return []
+    output = git(root, "cat-file", "--batch", env=env,
+                 data=os.fsencode("".join(n + "\n" for n in names)))
+    blobs, start = [], 0
+    for _ in names:
+        newline = output.index(b"\n", start)
+        size = output[start:newline].split()[-1]
+        start = newline + 1
+        if size.isdigit():
+            blobs.append(output[start:start + int(size)])
+            start += int(size) + 1
+        else:
+            blobs.append(None)
+    return blobs
 
 
 def paths(output):
@@ -175,20 +195,22 @@ def choose_commit(root, documents):
 
 
 def source_changes(root, commit, changed, documents):
-    """The changed paths that are not documents of this plugin, now or at the commit."""
-    def was_document(path):
-        blob = run_git(root, "cat-file", "blob", "%s:%s" % (commit, path))
-        return blob.returncode == 0 and kind_in(blob.stdout) is not None
-    return sorted(p for p in set(changed) - documents
-                  if not (p.endswith(".md") and was_document(p)))
+    changed = set(changed) - documents
+    return sorted(changed.difference(documents_at(root, (commit, "HEAD", ""), changed)))
+
+
+def documents_at(root, revisions, files):
+    names = [(p, "%s:%s" % (revision, p)) for p in files
+             if p.endswith(".md") and "\n" not in p for revision in revisions]
+    blobs = read_blobs(root, [name for _, name in names])
+    return {p: blob for (p, _), blob in zip(names, blobs) if blob is not None and kind_in(blob)}
 
 
 def work_tree_changes(root, commit, documents):
     # Not git diff, which rewrites the index whatever GIT_OPTIONAL_LOCKS says.
     status = paths(git(root, "status", "--porcelain", "-z", "--no-renames", "-uall"))
-    changed = {entry[3:] for entry in status}
-    return source_changes(root, commit, changed.union(changed_paths(root, commit, "HEAD")),
-                          documents)
+    changed = [entry[3:] for entry in status] + changed_paths(root, commit, "HEAD")
+    return source_changes(root, commit, changed, documents)
 
 
 def not_compared(root):
@@ -201,8 +223,11 @@ def not_compared(root):
 def export_tree(root, commit, run):
     # git archive would leave out export-ignore files.
     env = dict(GIT_ENV, GIT_INDEX_FILE=os.path.join(run, "index"))
-    target = os.path.join(run, "source")
-    os.mkdir(target)
+    # ripgrep, which the Grep tool runs, applies the run's .gitignore to a search in here too.
+    # One level up, this .ignore would also show the copy to searches of the whole repository.
+    target = os.path.join(run, "export", "source")
+    os.makedirs(target)
+    write_bytes(os.path.join(run, "export", ".ignore"), b"!*\n")
     git(root, "read-tree", commit, env=env)
     git(root, "checkout-index", "--all", "--prefix=" + target + "/", env=env)
     return target
@@ -211,10 +236,10 @@ def export_tree(root, commit, run):
 class Tree:
     def __init__(self, root, commit):
         self.root, self.commit = root, commit
-        self.modes, self.blobs = {}, {}
+        self.modes, self.objects, self.blobs = {}, {}, {}
         for entry in paths(git(root, "ls-tree", "-r", "-z", commit)):
             meta, _, path = entry.partition("\t")
-            self.modes[path] = meta.split()[0]
+            self.modes[path], _, self.objects[path] = meta.split()
 
     def problem(self, path, start, end):
         parts = path.split("/")
@@ -231,12 +256,19 @@ class Tree:
             return "%s has %d lines, so %d-%d cannot be cited" % (path, count, start, end)
         return None
 
-    def lines(self, path):
-        if path not in self.blobs:
-            data = git(self.root, "cat-file", "blob", "%s:%s" % (self.commit, path))
-            self.blobs[path] = decode(data).split("\n")
+    def load(self, wanted):
+        files = [p for p in wanted if self.modes.get(p, "").startswith("100")
+                 and p not in self.blobs]
+        for path, blob in zip(files, read_blobs(self.root, [self.objects[p] for p in files])):
+            if blob is None:
+                raise SpecError("git cannot read %s at commit %s" % (path, self.commit[:12]))
+            self.blobs[path] = decode(blob).split("\n")
             if self.blobs[path][-1] == "":
                 self.blobs[path].pop()
+
+    def lines(self, path):
+        if path not in self.blobs:
+            self.load([path])
         return self.blobs[path]
 
 
@@ -442,19 +474,38 @@ def own_documents(root, files):
     return {p for p in files if frontmatter_kind(os.path.join(root, p))}
 
 
+def hidden_documents(root, unseen):
+    files = [p for p in unseen if p.endswith(".md") and "\n" not in p
+             and not os.path.lexists(os.path.join(root, p))]
+    # In a partial clone git would download each of these files, one at a time.
+    # GIT_NO_LAZY_FETCH stops that from git 2.45 on.
+    blobs = dict(zip(files, read_blobs(root, [":" + p for p in files],
+                                       dict(GIT_ENV, GIT_NO_LAZY_FETCH="1"))))
+    return ({p: blob for p, blob in blobs.items() if blob is not None and kind_in(blob)},
+            [p for p in files if blobs[p] is None])
+
+
+def not_checked_out(rel):
+    return ("%s is in the repository but not checked out here; check it out first (in a sparse "
+            "checkout: `git sparse-checkout add %s`)" % (rel, posixpath.dirname(rel) or "."))
+
+
 def find():
     root = toplevel()
     files = markdown_files(root)
     documents, features = [], []
-    for rel in sorted(own_documents(root, files)):
+    hidden, not_downloaded = hidden_documents(root, not_compared(root))
+    for rel in sorted(own_documents(root, files).union(hidden)):
         try:
-            doc = parse_bytes(read_bytes(os.path.join(root, rel)), rel)
+            doc = parse_bytes(hidden.get(rel) or read_bytes(os.path.join(root, rel)), rel)
         except SpecError as e:
             documents.append({"path": rel, "error": str(e)})
             continue
         kind = doc.meta.get(MARK)
         documents.append({"path": rel, "kind": kind, "slug": doc.meta.get("feature"),
                           "title": doc.title, "commit": doc.meta.get("commit")})
+        if rel in hidden:
+            documents[-1]["error"] = not_checked_out(rel)
         if kind == "map":
             features += [{"slug": i.id, "title": i.title, "status": i.get("Status"),
                           "order": i.get("Order"), "map": rel} for i in doc.items]
@@ -472,7 +523,8 @@ def find():
     return {"directories": sorted({posixpath.dirname(d["path"]) or "." for d in documents}),
             "documents": documents, "features": features, "default": DEFAULT_DIR,
             "default_has_markdown": DEFAULT_DIR in candidates,
-            "candidates": sorted(candidates - {DEFAULT_DIR})}
+            "candidates": sorted(candidates - {DEFAULT_DIR}),
+            "not_downloaded": not_downloaded[:LISTED], "not_downloaded_count": len(not_downloaded)}
 
 
 def resolve_dir(root, given, documents):
@@ -500,9 +552,11 @@ def skeleton(slug, commit):
     return "\n".join(lines).encode("utf-8")
 
 
-def read_original(root, rel, kind):
+def read_original(root, rel, kind, unseen):
     path = os.path.join(root, rel)
     if not os.path.lexists(path):
+        if rel in unseen:
+            raise SpecError(not_checked_out(rel))
         return None
     found = frontmatter_kind(path)
     if found != kind:
@@ -511,16 +565,17 @@ def read_original(root, rel, kind):
     return read_bytes(path)
 
 
-def refuse_second_document(root, rel, slug, documents):
-    for other in sorted(documents - {rel}):
+def refuse_second_document(root, rel, slug, documents, hidden):
+    for other in sorted(documents.union(hidden) - {rel}):
         if posixpath.dirname(other) == posixpath.dirname(rel) and slug != "map":
-            text = read_bytes(os.path.join(root, other)).decode("utf-8", "replace")
-            if Document(text).meta.get("feature") == slug:
+            data = hidden.get(other) or read_bytes(os.path.join(root, other))
+            if Document(data.decode("utf-8", "replace")).meta.get("feature") == slug:
+                hint = "; " + not_checked_out(other) if other in hidden else ""
                 raise SpecError(
                     "%s and %s both hold the feature %s; remove one, or change its `feature:` and "
-                    "file name" % (rel, other, slug) if os.path.lexists(os.path.join(root, rel))
+                    "file name%s" % (rel, other, slug, hint) if os.path.lexists(os.path.join(root, rel))
                     else "%s already holds the feature %s; rename the file to %s, or its "
-                         "`feature:` to the file's name" % (other, slug, rel))
+                         "`feature:` to the file's name%s" % (other, slug, rel, hint))
 
 
 def prepare(scratchpad, slug, given_dir):
@@ -532,10 +587,12 @@ def prepare(scratchpad, slug, given_dir):
         raise SpecError("%s is not a directory" % scratchpad)
     kind = "map" if slug == "map" else "feature"
     documents = own_documents(root, markdown_files(root))
-    directory = resolve_dir(root, given_dir, documents)
+    unseen = not_compared(root)
+    hidden, _ = hidden_documents(root, unseen)
+    directory = resolve_dir(root, given_dir, documents.union(hidden))
     rel = posixpath.join(directory, slug + ".md")
-    original = read_original(root, rel, kind)
-    refuse_second_document(root, rel, slug, documents)
+    original = read_original(root, rel, kind, unseen)
+    refuse_second_document(root, rel, slug, documents, hidden)
     documents.add(rel)
 
     if original is None:
@@ -556,10 +613,11 @@ def prepare(scratchpad, slug, given_dir):
                            count=1)
 
     available = has_commit(root, commit)
-    unseen = not_compared(root)
     uncommitted = work_tree_changes(root, "HEAD", documents)
     present = [p for p in unseen if os.path.lexists(os.path.join(root, p))]
     run = tempfile.mkdtemp(prefix="spec-%s-" % slug, dir=os.path.realpath(scratchpad))
+    # The scratchpad may be in the repository, where git would list this run's files.
+    write_bytes(os.path.join(run, ".gitignore"), b"*\n")
     source, changed = None, []
     if available:
         same = not unseen and not work_tree_changes(root, commit, documents)
@@ -612,6 +670,11 @@ class Run:
         except (OSError, ValueError):
             raise SpecError("%s is not a run directory made by prepare" % path)
         self.root = self.state["root"]
+        slug, document = self.state["slug"], self.state["document"]
+        if (self.root != toplevel() or not SHA.fullmatch(self.state["commit"])
+                or not SLUG.fullmatch(slug) or posixpath.basename(document) != slug + ".md"
+                or document != posixpath.normpath(document) or document.startswith(("/", "../"))):
+            raise SpecError("%s was not made by prepare in this repository" % path)
         self.draft_path = os.path.join(path, DRAFT)
         self.draft = read_bytes(self.draft_path)
         self.doc = parse_bytes(self.draft, "the draft")
@@ -624,6 +687,7 @@ class Run:
     def tree(self):
         if self._tree is None:
             self._tree = Tree(self.root, self.state["commit"])
+            self._tree.load(cited_paths(self.doc))
         return self._tree
 
     def committed(self):
@@ -733,9 +797,6 @@ class Checker:
     def _values(self, item):
         self._one_of(item, "Status", STATUSES.get(item.kind, ()))
         self._one_of(item, "Kind", KINDS)
-        self._one_of(item, "Decision", ("keep", "change", "drop"))
-        if (item.get("Decision") == "change") != (item.get("Target") is not None):
-            self.error(item, "Target: goes with Decision: change, and only with it", "Target")
         if item.get("Based on") and not item_refs(item, "Based on"):
             self.error(item, "Based on: must be a list of IDs", "Based on")
         related = item.get("Related")
@@ -749,18 +810,21 @@ class Checker:
     def _decision(self, item):
         field, stamp = item.decided_field(), item.get("Stamp")
         if field is None:
-            for name in ("Reason", "By", "On", "Stamp"):
+            for name in ("Target", "Reason", "By", "On", "Stamp"):
                 if item.get(name) is not None:
                     self.error(item, "%s: without a decision" % name, name)
             return
-        on = item.get("On")
-        if on and not valid_date(on):
-            self.error(item, "On: must be a date like 2026-01-31", "On")
         if stamp == "pending":
             if field == "Status":
                 self.error(item, "Status: cannot be pending; set it back to %s until it is "
                                  "confirmed" % STATUSES[item.kind][0], "Stamp")
             return
+        self._one_of(item, "Decision", ("keep", "change", "drop"))
+        if (item.get("Decision") == "change") != (item.get("Target") is not None):
+            self.error(item, "Target: goes with Decision: change, and only with it", "Target")
+        on = item.get("On")
+        if on and not valid_date(on):
+            self.error(item, "On: must be a date like 2026-01-31", "On")
         missing = [name for name in ("By", "On", "Stamp") if item.get(name) is None]
         if missing:
             self.error(item, "%s: %s without %s:" % (field, item.get(field), ":, ".join(missing)),
@@ -996,6 +1060,9 @@ def finish(run):
         return result, 1
     rel = run.state["document"]
     path = os.path.join(run.root, rel)
+    directory = os.path.dirname(path)
+    if os.path.realpath(directory) != directory:
+        raise SpecError("%s is now behind a symlink" % rel)
     current = None
     if os.path.lexists(path):
         if os.path.islink(path) or not os.path.isfile(path):
@@ -1005,20 +1072,18 @@ def finish(run):
         if current != run.original:
             raise SpecError("%s changed after prepare; nothing was written. Run prepare again "
                             "and carry the changes over" % rel)
-        directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
-        if os.path.realpath(directory) != directory:
-            raise SpecError("%s is now behind a symlink" % rel)
         replace_file(path, run.draft)
     if run.state["source_root"] == run.root:
         documents = own_documents(run.root, markdown_files(run.root)) | {rel}
-        scratch = os.path.relpath(os.path.realpath(run.path), run.root) + os.sep
-        changed = [p for p in work_tree_changes(run.root, run.state["commit"], documents)
-                   if not p.startswith(scratch)]
+        changed = work_tree_changes(run.root, run.state["commit"], documents)
         if changed:
             print("warning: these files changed during this run, so what the document says about "
                   "them may not be the code at commit %s: %s"
                   % (run.state["commit"][:12], ", ".join(changed[:LISTED])), file=sys.stderr)
+    if result["lost_decisions"]:
+        print("warning: these decisions were stamped before this run and are no longer stamped: %s"
+              % ", ".join(result["lost_decisions"]), file=sys.stderr)
     ignored = run_git(run.root, "check-ignore", "-q", "--", rel).returncode == 0
     if ignored:
         print("warning: git ignores %s, so it will not be committed or found again" % rel,

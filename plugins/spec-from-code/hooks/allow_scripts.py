@@ -21,7 +21,7 @@ def allows(command, root):
         argv = shlex.split(command)
     except ValueError:
         return False
-    if len(argv) < 2 or argv[0] != "python3":
+    if len(argv) < 2 or argv[0] != "python3" or argv[1].startswith("-"):
         return False
     root = os.path.realpath(root)
     script = os.path.realpath(argv[1])

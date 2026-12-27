@@ -37,6 +37,7 @@ class AllowScriptsTest(unittest.TestCase):
             "python3 %s\nrm x" % SPEC_DOC,
             "python %s find" % SPEC_DOC,
             "python3 -c 'print(1)'",
+            "python3 -Wx%s /tmp/other.py" % os.path.join("/..", os.path.relpath(SPEC_DOC)),
             "python3",
             "python3 %s" % script("tests", "helpers.py"),
             "python3 %s" % script("scripts", "missing.py"),
