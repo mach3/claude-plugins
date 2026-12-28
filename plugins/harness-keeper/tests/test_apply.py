@@ -348,6 +348,10 @@ class StatusTest(unittest.TestCase):
             lint_finding("C13", "CLAUDE.md", "Use tabs everywhere.")),
             ["ablate", "ablate", "unjudged"])
 
+    def test_a_defect_of_a_check_that_may_give_candidates_is_applicable(self):
+        a = Apply(self)
+        self.assertEqual(self.status(a, stored(dict(TABS, check="C5"), kind="defect")), ["holds"])
+
     def test_findings_that_cannot_be_trusted(self):
         a = Apply(self, untracked=[(".env", "KEY=value-of-key\n")])
         quote = "KEY=value-of-key"

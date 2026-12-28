@@ -61,7 +61,7 @@ APPLICABLE = ("holds", "changed")
 KEY_CHECKS = POSITION_CHECKS + ("M3",)
 HELD_SECRET = "held a literal secret when this was found; run audit again for its other problems"
 CHECKS_BY_SOURCE = {"lint": frozenset(name for name, _ in REGISTRY),
-                    "inspect": frozenset(inspection.SEVERITY), "probe": frozenset(probe.CHECKS)}
+                    "inspect": frozenset(inspection.CHECKS), "probe": frozenset(probe.CHECKS)}
 # File systems may ignore case, so .claude/Settings.json can be opened as settings.json.
 GRANTING = [re.compile(p, re.IGNORECASE) for p in
             ["^%s$" % re.escape(rel) for rel in (".mcp.json",) + SETTINGS]
@@ -208,7 +208,7 @@ def _untrusted(raw, where, harness, files):
     check, source = raw["check"], raw["source"]
     if check not in CHECKS_BY_SOURCE.get(source, ()):
         return ["%s: %s does not report %s" % (where, source, check)]
-    kind = "code" if check in inspection.CODE_CHECKS else "file"
+    kind = "code" if source == "inspect" and inspection.CHECKS[check].unit == "code" else "file"
     for rel in report.finding_files(raw):
         if os.path.lexists(harness.abs(rel)) and not files.allowed(rel, kind):
             return ["%s: %s is not a file %s may report on" % (where, rel, check)]
@@ -263,7 +263,8 @@ def _quotes_gone(finding, files):
 def _classify(f, harness, files, guarded, fresh, coverage):
     check, rels = f["check"], report.finding_files(f)
     ran = coverage.get(check, {}).get("status") == "ran"
-    if f["kind"] == "ablate_candidate" or check in inspection.ABLATE:
+    if f["kind"] == "ablate_candidate" or (
+            f["source"] == "inspect" and inspection.CHECKS[check].ablate == "always"):
         return "ablate", "reading alone cannot show that it is safe to remove", []
     if check == "C13" and f["source"] == "lint":
         return "unjudged", "a similarity candidate inspect has not judged", []
@@ -793,7 +794,7 @@ def _recheck_prompt(harness, records, files):
     sections = inspection.check_sections()
     lines = ["# harness-keeper recheck", ""] + inspection.instructions(
         harness.root, sections, "Recheck", sorted({r["check"] for r in records}))
-    past = sorted({rel for r in records if r["check"] in inspection.HISTORY_CHECKS
+    past = sorted({rel for r in records if inspection.CHECKS[r["check"]].needs == "git"
                    for rel in r["files"]})
     if past and harness.in_git:
         lines += inspection.history_section(past, inspection.histories(harness.root, past))

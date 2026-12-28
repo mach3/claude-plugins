@@ -1,17 +1,20 @@
 import hashlib
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 
-from helpers import Project, git, read, run, script
+from helpers import Project, git, read, run, script, write
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(script("scripts", "inspection.py")))
 
 import inspection  # noqa: E402
 import inspect_fixture  # noqa: E402
+import probe  # noqa: E402
+from lint_checks import REGISTRY  # noqa: E402
 
 INSPECTION = script("scripts", "inspection.py")
 PARAGRAPH = ("Before you open a pull request, run the full test suite, read the diff once more "
@@ -34,8 +37,9 @@ def finding(check, rel, quote, title="A problem", action="rewrite", **extra):
 
 
 class Run:
-    def __init__(self, test, files=None, project=None, **kwargs):
+    def __init__(self, test, files=None, project=None, inspection=INSPECTION, **kwargs):
         self.test = test
+        self.inspection = inspection
         self.p = project or Project(files, **kwargs)
         if project is None:
             test.addCleanup(self.p.close)
@@ -47,7 +51,7 @@ class Run:
             self.state = json.load(f)
 
     def call(self, command, path=None, status=None):
-        result = run(INSPECTION, command, path or self.dir, cwd=self.p.root, env=self.p.env())
+        result = run(self.inspection, command, path or self.dir, cwd=self.p.root, env=self.p.env())
         if status is not None:
             self.test.assertEqual(result.returncode, status, result.stderr)
         self.status, self.stderr = result.returncode, result.stderr
@@ -89,6 +93,97 @@ def coverage(report, check):
     return [c for c in report["coverage"] if c["check"] == check]
 
 
+class ChecksTest(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.dir = os.path.realpath(work.name)
+
+    def test_a_bad_section_is_refused_by_name(self):
+        good = "## C1\n\nunit: file; severity: info\n\nA problem.\n"
+        path = os.path.join(self.dir, "checks.md")
+        rules, recheck, reply = ("## %s\n\nText.\n\n" % s for s in ("Rules", "Recheck", "Reply"))
+        write(path, rules + good + recheck + reply)
+        self.assertEqual(inspection.load_checks(path),
+                         {"C1": inspection.Check("file", "info", "A problem.")})
+        for name, section, problem in (
+                ("C2", "severity: info\n\nA problem.", "has no unit"),
+                ("C2", "unit: file\n\nA problem.", "has no severity"),
+                ("C2", "A problem.", "not a property"),
+                ("C2", "unit: file; severity: info", "has no definition"),
+                ("C2", "unit: file; severity: info; ablat: always\n\nA problem.", "'ablat'"),
+                ("C2", "unit: file; severity: info; unit: code\n\nA problem.", "given twice"),
+                ("C2", "unit: files; severity: info\n\nA problem.", "'files'"),
+                ("C2", "unit: file; severity: high\n\nA problem.", "'high'"),
+                ("C2", "unit: file; severity: info; ablate: yes\n\nA problem.", "'yes'"),
+                ("C2", "unit: file; severity: info; needs: svn\n\nA problem.", "'svn'"),
+                ("C2", "unit: file; severity: info; overlaps: S4 S5\n\nA problem.", "overlaps"),
+                ("c2", "unit: file; severity: info\n\nA problem.", "not a check ID"),
+                ("C1", "unit: file; severity: info\n\nA problem.", "two sections"),
+                ("C2", "unit: file; severity: info\n\nA problem.\n\n##C3\n\n"
+                       "unit: file; severity: info\n\nAnother.", "missing or mistyped"),
+                ("C2", "unit: file; severity: info\n\nA problem.\n\n##C3\n\n"
+                       "ablate: always; unit: file; severity: info\n\nAnother.",
+                 "missing or mistyped"),
+                ("Reply", "Reply.\n\n##C3\n\nunit: file; severity: info\n\nAnother.",
+                 "missing or mistyped")):
+            with self.subTest(section=section):
+                prompts = rules + recheck + (reply if name != "Reply" else "")
+                write(path, "%s%s\n## %s\n\n%s\n" % (prompts, good, name, section))
+                with self.assertRaisesRegex(ValueError, r"\b%s\b.*%s" % (name, problem)):
+                    inspection.load_checks(path)
+        for name in ("Rules", "Recheck", "Reply"):
+            section = "## %s\n\nText.\n" % name
+            for broken in ("##%s\n\nText.\n" % name, "## %s\n" % name):
+                with self.subTest(broken=broken):
+                    write(path, (rules + good + recheck + reply).replace(section, broken))
+                    with self.assertRaisesRegex(ValueError, r"\b%s\b.*missing or empty" % name):
+                        inspection.load_checks(path)
+
+    def with_check(self, section):
+        for part in ("scripts", "schemas"):
+            shutil.copytree(script(part), os.path.join(self.dir, part))
+        checks = os.path.join(self.dir, "scripts", "inspect_checks.md")
+        write(checks, "%s\n%s\n" % (read(checks), section))
+        return os.path.join(self.dir, "scripts", "inspection.py")
+
+    def test_a_check_is_added_in_its_definition_alone(self):
+        path = self.with_check("## C99\n\nunit: file; severity: error; overlaps: S4\n\n"
+                               "A planted problem.")
+        files = {"CLAUDE.md": CLAUDE + "See [the guide](docs/missing.md).\n"}
+        r = Run(self, files, inspection=path)
+        self.assertIn("### C99\n\nA planted problem.\n", r.prompt("file"))
+        self.assertNotIn("severity: error", r.prompt("file"))
+        r.reply("file", [finding("C99", "CLAUDE.md", "Never commit."),
+                         finding("C99", "CLAUDE.md", "See [the guide](docs/missing.md).")])
+        r.reply("cross")
+        r.reply("code")
+        out, data, _ = r.finish()
+        [f] = of(data, "C99")
+        self.assertEqual((f["severity"], f["kind"], f["locations"][0]["quote"]),
+                         ("error", "defect", "Never commit."))
+        self.assertEqual(out["dropped"], 1)
+        self.assertEqual(coverage(data, "C99"), [{"check": "C99", "status": "ran"}])
+
+    def test_any_unit_whose_check_needs_git_gets_the_history(self):
+        path = self.with_check("## C99\n\nunit: code; severity: error; needs: git\n\n"
+                               "A planted problem.")
+        files = {"CLAUDE.md": CLAUDE, ".claude/settings.json": "{}\n"}
+        r = Run(self, files, inspection=path)
+        self.assertRegex(r.prompt("code"), r"### `\.claude/settings\.json`\n- [0-9a-f]{12} ")
+        self.assertNotIn("## Git history", r.prompt("cross"))
+        outside = Run(self, files, in_git=False, inspection=path).prompt("code")
+        self.assertNotIn("C99", outside)
+        self.assertNotIn("## Git history", outside)
+
+    def test_the_checks_fit_lint_probe_and_the_candidates(self):
+        self.assertEqual(inspection.checks_of("candidates"), ["C13"])
+        lint = {name for name, _ in REGISTRY}
+        self.assertEqual(set(inspection.CHECKS) & (lint | set(probe.CHECKS)), {"C13"})
+        for name, check in inspection.CHECKS.items():
+            self.assertLessEqual(set(check.overlaps), lint, name)
+
+
 class SplitTest(unittest.TestCase):
     def test_few_small_files_share_one_unit(self):
         self.assertEqual(inspection.split_files({"a.md": 10, "b.md": 20}), [["a.md", "b.md"]])
@@ -111,6 +206,8 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual([u["kind"] for u in r2.state["units"]], ["file", "cross", "code"])
         self.assertEqual(len(r2.state["candidates"]), 1)
         self.assertIn(r2.candidate(), r2.prompt("cross"))
+        self.assertIn("### C13 candidates\n\n%s\n" % inspection.CHECKS["C13"].definition,
+                      r2.prompt("cross"))
 
     def test_each_run_gets_its_own_directory(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
@@ -270,11 +367,15 @@ class FinishTest(unittest.TestCase):
                          finding("C7", "CLAUDE.md", "Never commit."),
                          finding("C9", "CLAUDE.md", "# Project\n\nAlways run the linter"),
                          finding("C21", "CLAUDE.md", "before you commit anything."),
-                         finding("C5", "CLAUDE.md", "# Project", ablate=True)])
+                         finding("C5", "CLAUDE.md", "# Project", ablate=True),
+                         finding("C5", "CLAUDE.md", "run the linter before you commit")])
         out, data, _ = r.finish(status=1)
         self.assertEqual(of(data, "C1")[0]["severity"], "error")
-        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C9", "C21", "C5")],
-                         ["ablate_candidate"] * 4)
+        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C9", "C21")],
+                         ["ablate_candidate"] * 3)
+        self.assertEqual({f["locations"][0]["quote"]: f["kind"] for f in of(data, "C5")},
+                         {"# Project": "ablate_candidate",
+                          "run the linter before you commit": "defect"})
         self.assertEqual(out["counts"]["error"], 1)
 
     def test_line_is_null_for_a_repeated_quote(self):
