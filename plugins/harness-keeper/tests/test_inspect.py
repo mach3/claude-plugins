@@ -206,6 +206,8 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual([u["kind"] for u in r2.state["units"]], ["file", "cross", "code"])
         self.assertEqual(len(r2.state["candidates"]), 1)
         self.assertIn(r2.candidate(), r2.prompt("cross"))
+        self.assertIn("### C13 candidates\n\n%s\n" % inspection.CHECKS["C13"].definition,
+                      r2.prompt("cross"))
 
     def test_each_run_gets_its_own_directory(self):
         r = Run(self, {"CLAUDE.md": CLAUDE})
@@ -365,11 +367,15 @@ class FinishTest(unittest.TestCase):
                          finding("C7", "CLAUDE.md", "Never commit."),
                          finding("C9", "CLAUDE.md", "# Project\n\nAlways run the linter"),
                          finding("C21", "CLAUDE.md", "before you commit anything."),
-                         finding("C5", "CLAUDE.md", "# Project", ablate=True)])
+                         finding("C5", "CLAUDE.md", "# Project", ablate=True),
+                         finding("C5", "CLAUDE.md", "run the linter before you commit")])
         out, data, _ = r.finish(status=1)
         self.assertEqual(of(data, "C1")[0]["severity"], "error")
-        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C9", "C21", "C5")],
-                         ["ablate_candidate"] * 4)
+        self.assertEqual([of(data, c)[0]["kind"] for c in ("C7", "C9", "C21")],
+                         ["ablate_candidate"] * 3)
+        self.assertEqual({f["locations"][0]["quote"]: f["kind"] for f in of(data, "C5")},
+                         {"# Project": "ablate_candidate",
+                          "run the linter before you commit": "defect"})
         self.assertEqual(out["counts"]["error"], 1)
 
     def test_line_is_null_for_a_repeated_quote(self):
