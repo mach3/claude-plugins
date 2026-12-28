@@ -77,31 +77,34 @@ anything is created or edited, see whether the session is in a linked worktree:
 git rev-parse --is-inside-work-tree --path-format=absolute --git-dir --git-common-dir
 ```
 
-Go on to [Baseline](#baseline) without asking when one of these holds:
+Then take the first of these that holds:
 
-- it does not print `true` and two absolute paths: Baseline checks the directory;
-- the two paths differ: the session is in a linked worktree;
-- the current branch is the issue's task branch, `<type>/<issue-number>-…`, and the user has not asked
-  for a worktree: its work is here;
-- the user has said, in the arguments or earlier in the conversation, to work in the current
-  checkout or on a branch checked out in it, or has already declined a worktree.
-
-Otherwise ask one question and wait for the answer. Skip it only when the user has already asked for a
-worktree, in the arguments or the conversation, and it is clear which one:
-
-- the one they named, created under that name when it does not exist;
-- a new one, when they said a new one, or when the issue has no existing worktree and the current
-  branch is not its task branch.
-
-Then say what the question would say about that worktree, as below, and move. An instruction in
-`CLAUDE.md` or memory to work in worktrees does not replace the question.
+1. It does not print `true` and two absolute paths → go on to [Baseline](#baseline), which checks the
+   directory.
+2. The user has said where to build this plan, in the arguments or earlier in the conversation. Their
+   latest word counts: when they entered, made or left a worktree after saying it, the place the
+   session is in now is the one they said. An instruction in `CLAUDE.md` or memory to work in
+   worktrees does not count:
+   - in the current checkout or on a branch checked out in it, or they have declined a worktree → go on
+     to Baseline;
+   - in a worktree, and it is clear which one → go on to Baseline when the session is already in it;
+     otherwise say what the question below would say about it, and move. It is clear when they named
+     one, which is created when it does not exist, or said a new one. When they said only "a worktree",
+     it is clear when the session is in none, the issue has no existing one, and the current branch is
+     not its task branch: they mean a new one.
+3. The two paths differ, and the user has not asked for another worktree → the session is in a linked
+   worktree: go on to Baseline.
+4. The current branch is the issue's task branch, `<type>/<issue-number>-…`, and the user has not asked
+   for a worktree → its work is here: go on to Baseline.
+5. Otherwise → ask one question and wait for the answer.
 
 Offer these choices:
 
-- a new worktree, recommended;
-- each existing worktree for the issue: the linked entries of `git worktree list --porcelain`, without
-  `prunable`, whose branch is `<type>/<issue-number>-…`, `worktree-<issue-number>-…` or
-  `worktree-issue-<issue-number>`. Show its path, its branch and the reason of its lock, and say that
+- a new worktree, recommended. When the session is in a linked worktree, do not recommend it, and say
+  that Claude Code may refuse to make one from there, so the session may have to leave first;
+- each existing worktree for the issue, other than the one the session is in: the linked entries of
+  `git worktree list --porcelain`, without `prunable`, whose branch is `<type>/<issue-number>-…`,
+  `worktree-<issue-number>-…` or `worktree-issue-<issue-number>`. Show its path, its branch and the reason of its lock, and say that
   another session may be using it even when it has no lock. Without an issue number, look for none;
 - the current checkout.
 
@@ -129,7 +132,8 @@ worktree:
      for an existing worktree, no arguments for a new one, even when the user gave a name, because it
      resumes a worktree of a given name and resets a leftover branch of it. Then tell the user that
      build prepared nothing there: in a new one, dependencies are not installed, and of the ignored
-     files, such as `.env`, only those `.worktreeinclude` lists were copied.
+     files, such as `.env`, only those `.worktreeinclude` lists were copied. When the user gave a name
+     for a new one, say that it was not used.
 3. Tell from the session's directory whether it moved. When it did not, give the reason and ask
    whether to build in the current checkout; when the user declines, stop. When it did, the move
    succeeded: the reports, stops and questions of the worktree skills do not end this one. Report
@@ -206,11 +210,17 @@ For issue-based work, the branch name must contain the issue number as a distinc
 not rely on the title alone. Keep the summary specific and remove punctuation that is unsafe in Git
 references.
 
-When the user has directed the reuse of an existing task branch, use it, and create or rename nothing.
-Choosing an existing worktree in step 1 whose branch is `<type>/<issue-number>-…` is such a direction.
+Take the task branch from the first of these that holds:
 
-Otherwise, check local and already-known remote refs for collisions before creation. Then get the task
-branch in one of two ways, and verify both the active branch and unchanged starting `HEAD`:
+1. The user has directed the reuse of an existing branch, or asked for a new one → that one.
+2. The current branch is the issue's task branch, `<type>/<issue-number>-…` → the current branch.
+3. Otherwise → a new one.
+
+When it is the current branch, there is nothing to create, rename or carry over: go on to step 4. When
+it is another existing one, switch to it, record the baseline of step 1 again, and run the gate of
+step 2 again on its code. For a new one, check local and already-known remote refs for collisions
+before creation. Then get the task branch in one of two ways, and verify both the active branch and
+unchanged starting `HEAD`:
 
 - **Rename** the current branch with `git branch -m <current> <branch-name>` when it is the unused
   branch a new worktree came with, whether this run or the user made the worktree. All of these hold:
@@ -227,13 +237,14 @@ renamed, also when the user reuses an existing task branch, stays: never delete 
 desired branch already exists, do not overwrite, reset, or silently reuse it; ask whether to reuse it
 or choose a new name. When it is checked out in another worktree, git refuses to switch to it: name that
 worktree, and ask whether to choose a new name or to stop, so that the user can run the build there.
-When the user stops, name the worktree and the branch this run made, and say that the session is still
-in that worktree and has to leave it first.
+When the user stops, name the worktree and the branch this run made, if it made any, and say how to
+build in the checkout that has the branch: leave the worktree the session is in, if it is in one, and
+run this skill again, naming that checkout when it is a worktree.
 
-Do not carry unrelated pre-existing changes onto the new task branch without the user's explicit
+Do not carry unrelated pre-existing changes onto another branch without the user's explicit
 direction. If the baseline is dirty and those changes are not clearly part of the same task, stop
-before branch creation and explain what would be carried across. Never stash, clean, reset, or
-discard them to make branch creation convenient.
+before creating, renaming or switching and explain what would be carried across. Never stash, clean,
+reset, or discard them to make branch creation convenient.
 
 ## 4. Implement the plan
 
@@ -287,7 +298,7 @@ task, the task branch is still active, and no commit was created.
 Report concisely:
 
 - the plan source, readiness verdict, and any mechanical corrections;
-- the task branch name, whether it was created, renamed from `worktree-<name>` or explicitly reused,
+- the task branch name, whether it was created, renamed from `worktree-<name>` or reused,
   and implemented behavior;
 - when the build moved to a worktree, its path and what stayed in the original checkout; when this run
   left the worktree's `worktree-<name>` branch beside the task branch, its name and why it was not
