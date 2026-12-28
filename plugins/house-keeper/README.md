@@ -12,23 +12,26 @@ claude plugin install house-keeper@mach3
 Requires `git`. It depends on no other plugin.
 
 - deps-audit and deps-outdated need the project's own package manager. `npm` is also used to look up when a version was published, and `gh` to read Dependabot alerts when you ask about them. deps-outdated reads the end-of-life dates and the releases of Node.js from the Node.js project over the network
+- dead-code needs the project's own package manager, and runs [`knip`](https://knip.dev). When the project does not have it, it is downloaded for the run and not installed, and `npm` is used to choose its version
 - actions-outdated needs `gh`, logged in to github.com. It also uses [`actionlint`](https://github.com/rhysd/actionlint) when it is installed, and needs the [`gh actions-lock`](https://github.com/github/gh-actions-lock) extension to update a repository that has an actions lockfile
 
 ## Skills
 
 - `/house-keeper:deps-audit` and `/house-keeper:deps-outdated` keep the dependencies of a project up to date
+- `/house-keeper:dead-code` removes its unused files, exports and dependencies
 - `/house-keeper:actions-outdated` keeps its GitHub Actions workflows up to date, whatever the language of the project
 
 All of them start only from a clean git tree: with uncommitted changes to tracked files, they stop and ask you to commit or stash first. They show the whole plan and wait for your approval before they change any tracked file.
 
-The two deps skills cover these package managers:
+The skills for pnpm, npm and yarn cover these package managers:
 
 | | pnpm | npm | yarn v1 | yarn 2 or later |
 |---|---|---|---|---|
 | `/house-keeper:deps-audit` | yes | yes | yes, without judging old `resolutions` | yes, without judging old `resolutions` or audit exclusions |
 | `/house-keeper:deps-outdated` | yes | yes | yes | no |
+| `/house-keeper:dead-code` | yes | yes | yes | yes; with Plug'n'Play, a dependency is removed only when you name it |
 
-They work the same way:
+The two deps skills work the same way:
 
 - Two things happen before the approval: when `node_modules` is missing or stale, they install from the lockfile, and deps-audit tries removing old overrides and audit exclusions, one at a time and then together, undoing each trial at once
 - They check each batch with the project's own checks, against a baseline taken before the first batch. How much runs depends on the size of the update: a patch or minor gets typecheck and tests (with lint for tooling), a major the full suite with lint and build, and the full suite also runs once after the last patch or minor batch. deps-audit runs the audit again too, and only the audit when a batch changes nothing but audit exclusions. When a batch fails, they ask whether to fix it or skip the package, and skipping undoes only that batch
@@ -51,6 +54,19 @@ Resolves what `pnpm audit`, `npm audit` or `yarn audit` reports. It first checks
 
 It never runs `pnpm audit --fix` or `npm audit fix`, which change more than the items you approved.
 
+### `/house-keeper:dead-code`
+
+Finds unused files, exports and dependencies with `knip`, checks each finding against the repository, and removes the approved ones in three batches: files, then exports, then dependencies. Each batch gets the full suite, against a baseline taken before the first one.
+
+- **Removed when you approve the plan**: findings for which the repository shows no use. An unused export that its own file still uses loses only the word `export`; otherwise its declaration goes too
+- **Removed only when you name them**: doubtful findings, such as a file that a template string or a glob may load, a test, a declaration that does something when it runs, a peer dependency of another package, and files and exports that others can import from a published package by path
+- **Only reported**: CommonJS exports, enum members, duplicate exports, files git does not track or a tool generated, and packages that are used but not declared
+- **Kept with everything they use**: a file that stays also keeps the exports and packages only it uses
+
+No check shows that a file loaded only at run time is missing, so look at the plan closely when the project has few tests. The plan says which checks are missing.
+
+`knip` executes config files of the project, such as `vite.config.ts`, to read them. Settings against false reports live in a temporary config outside the repository, and are saved in the project's own `knip` settings only when you ask. What only tests use is not found.
+
 ### `/house-keeper:actions-outdated`
 
 Updates the actions in `.github/workflows/` and in the repository's own composite actions. It lists every `uses:` reference with its version and the latest one, and updates patches and minors together and each major apart. For a major you choose to raise it, take the newest version of the same major where there is one, or skip it. A version it writes in full must have been public for the release age of the project's policy, or for 3 days. A tag such as `v7` follows its newest release by itself, whatever its age, unless a lockfile covers it.
@@ -66,7 +82,7 @@ A workflow cannot run locally, so the skill compares the inputs and outputs of b
 
 The skills commit only when you ask for it, in your request or when you approve the plan. Then each batch becomes one commit, made by your own commit rules or commit skill, such as `/flow:commit` from the [flow](../flow) plugin, or with plain `git commit` when you have none.
 
-Otherwise all batches stay uncommitted. They cannot be split into commits afterwards where they rewrite the same files: `package.json` and the lockfile in the deps skills, a shared workflow in actions-outdated.
+Otherwise all batches stay uncommitted. They cannot be split into commits afterwards where they rewrite the same files: `package.json` and the lockfile in the deps skills, a shared workflow in actions-outdated, a source file with changes of two batches in dead-code.
 
 ## License
 

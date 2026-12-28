@@ -1,6 +1,6 @@
 # Risk-based verification strategy
 
-How far to bundle dependency updates and how deeply to check them. Both `/house-keeper:deps-outdated` and `/house-keeper:deps-audit` follow this file.
+How far to bundle dependency updates and how deeply to check them. Both `/house-keeper:deps-outdated` and `/house-keeper:deps-audit` follow this file. `/house-keeper:dead-code` uses the sections its `SKILL.md` names.
 
 One sentence sums it up: **bundle what does readable, reversible damage when it breaks; isolate what could break for a reason nobody can find.**
 
