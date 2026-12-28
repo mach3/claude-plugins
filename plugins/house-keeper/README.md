@@ -9,7 +9,7 @@ claude plugin marketplace add mach3/claude-plugins
 claude plugin install house-keeper@mach3
 ```
 
-Requires `git` and the project's own package manager. `npm` is also used to look up when a version was published, and `gh` to read Dependabot alerts when you ask about them. It depends on no other plugin.
+Requires `git` and the project's own package manager. `npm` is also used to look up when a version was published, and `gh` to read Dependabot alerts when you ask about them. deps-outdated reads the end-of-life dates and the releases of Node.js from the Node.js project over the network. It depends on no other plugin.
 
 ## Skills
 
@@ -28,6 +28,13 @@ Both skills work the same way:
 ### `/house-keeper:deps-outdated`
 
 Updates outdated dependencies in batches sized by risk: patches together, minor updates of tooling together, minor updates of runtime packages one at a time, and majors one at a time with the full suite. Packages that must move together, such as `react` and `react-dom`, count as one. For each major you choose to raise it, stay within the current range, or skip it. A subagent studies a major's changelog before it is raised.
+
+It also checks the Node.js version the project declares against its end of life (EOL):
+
+- It reads `.nvmrc`, `.node-version`, `.tool-versions`, `engines.node` and `node-version` in the workflows, and reports each with its EOL date, and where they disagree. A version within six months of its EOL gets a warning only
+- For a version past EOL, it offers an update as a batch of its own, after the dependencies. You choose among the supported LTS versions newer than the one it replaces. `engines.node` is raised to the oldest supported LTS version, in published packages too, where the plan says that this is a breaking change
+- It runs the full suite on the new versions, and only on ones you have installed. It never installs Node.js: when one is missing, it asks whether you install it, choose another, or skip the update. After the update, `node_modules` is built for the Node.js you were using when the versions declared outside the workflows allow it, and otherwise for the new version
+- Versions in a Dockerfile, a container image of a workflow or a Compose file, `volta`, `devEngines`, `engines.runtime`, pnpm's `useNodeVersion`, `mise.toml` or a composite action are only reported, for you to change by hand
 
 ### `/house-keeper:deps-audit`
 
