@@ -30,6 +30,7 @@ All uses of one repository are one **target**, whatever subpath they name: `gith
 - A number can select a tool instead of naming a version of the action: `dtolnay/rust-toolchain` has a branch for each version of Rust, and moving from `1.83` to `1.120` would change the compiler. A name of this kind, one per version of a tool and not a release of the action, is "not judged". An action whose own releases carry the version of its tool, such as `crate-ci/typos@v1.20.0`, is judged as usual
 - In 0.x, the first number that is not zero is the major: `v0.4` to `v0.5` is a major update
 - A version with a prefix (`verify/v0.5.1`) compares only with tags of the same prefix. Keep the tag as the repository writes it, with or without `v`
+- **Do not offer a pin when the action's README requires a reference by version tag**, and say why: the reusable workflows of `slsa-framework/slsa-github-generator` need the form `@vX.Y.Z`. Check this for every reference a pin would be offered for, in the README at the version in use and at the versions a pin would fix: the README of the default branch can have dropped it, as this one did when the project was archived
 - Compare the comment next to a SHA with every version tag on that commit. A partial comment (`# v4`) matches any version of its line. Report a mismatch; an update writes the right comment
 
 ## The versions that exist
@@ -73,7 +74,7 @@ Report an action, with its places, when one of these holds:
 
 When only the version in use has such a runtime, write it as a note on that reference's row instead: the update solves it. When `full_name` differs from the name in `uses:`, the repository was renamed or moved: report the new name.
 
-This covers what GitHub states about the repository. It is not a check for security advisories; say so when the user asks for one. Never replace an action by another one.
+This covers what GitHub states about the repository. It is not a check for security advisories; say so when the user asks for one. Never replace an action by another one. A newer version of the same action, and a pin, are offered as for any other.
 
 ## Comparing two versions
 
@@ -90,11 +91,14 @@ Against every step that uses it:
 - each `steps.<id>.outputs.<name>` in use is still an output
 - `runs.using` is a runtime GitHub documents
 
-For a reusable workflow, compare the inputs, secrets and outputs of its `on.workflow_call` instead.
+For a reusable workflow, compare the inputs, secrets and outputs of its `on.workflow_call` instead, and the `permissions` it and its jobs ask for with those of the job that calls it: a called workflow cannot get more than its caller has. Look only at what the new version asks for beyond the version in use. The caller has it when the `permissions` of its job say so, or, when the job sets none, those of its workflow. When neither sets any, a default decides that the files do not show. When the caller is itself started by `workflow_call`, its own callers must have it too, up to the workflows an event starts; one that sets no `permissions` has what its callers have.
 
 What to do with a difference:
 
 - A problem that the version in use has too does not count
 - **A changed default of an input the step does not set, or a new input with a default**: go through all of them, and name each changed default in the plan. When it changes what this workflow does, with its triggers and its files, add the `with:` line that keeps the old behavior to the new text. When it does not, say why and add nothing
 - **A renamed input, or a removed one that another input replaces with the same result**: change the `with:` line, and say so
+- **An input that is required now, has no default and is not given**, new or not: when the documentation of the action says which value keeps the old behavior, add it to the new text, and say so. Otherwise do not offer that version: report it as held back, with the name of the input. Never guess a value
+- **A secret of a reusable workflow that is required now and not passed**: do not offer that version. Report it as held back, with the name of the secret. With `secrets: inherit`, offer it, and say in the plan that the secret must exist; when the caller is itself started by `workflow_call`, only if its own callers pass the secret or inherit too
+- **A reusable workflow that needs more `permissions` than its caller has**: do not offer that version. Report it as held back, with the permissions that are missing. Do the same when the files do not settle it, because the workflow an event starts sets no `permissions` for that job or the callers are not in this repository. In the first case, say that declaring them would settle it. Never widen them yourself
 - **A feature in use that is gone and that `with:` cannot bring back, a new default included**: do not offer that version. Report it as held back, with the reason. An update must not change what the workflow does

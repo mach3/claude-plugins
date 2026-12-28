@@ -57,9 +57,10 @@ Updates the actions in `.github/workflows/` and in the repository's own composit
 
 A workflow cannot run locally, so the skill compares the inputs and outputs of both versions of an action with the steps that use it, and shows the result before you approve. After each batch it also runs `actionlint` when it is installed. **It never pushes: whether the workflows pass on GitHub shows only when you do.**
 
-- **Pinning**: it offers to pin the actions to commit SHAs, with the version as a comment. It pins only when you choose to; when pinning is all there is to do, approving the plan is that choice
+- **Pinning**: it offers to pin the actions to commit SHAs, with the version as a comment. It pins only when you choose to, in your request or in reply to the plan; when pinning is all there is to do, approving the plan is that choice, for all of them unless you named some
 - **Lockfile**: when the repository has `.github/workflows/actions.lock`, it regenerates the file with each update. Without the `gh actions-lock` extension, it only reports the actions the lockfile covers. It never creates a lockfile
-- **Only reported**: archived and deprecated actions, runner labels whose images are being retired, workflows that a tool generated, and references that name no version, such as `@main`
+- **Archived and deprecated actions**: it reports them and never replaces one by another action. A newer version of the same action, or a pin, is offered as for any other
+- **Only reported**: runner labels whose images are being retired, workflows that a tool generated, and references that name no version, such as `@main`
 
 ### Commits
 
