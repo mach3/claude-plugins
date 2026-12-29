@@ -15,6 +15,8 @@ DOCS = sorted(glob.glob(os.path.join(SKILLS, "*", "*.md")))
 PATH_REF = re.compile(r"\$\{(CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)\}/([^\s`'\")\]:]+)")
 SCRIPT_CALL = re.compile(r"python3 (\$\{(?:CLAUDE_PLUGIN_ROOT|CLAUDE_SKILL_DIR)\}/\S+\.py)")
 FLOW_NAME = re.compile(r"/flow:([a-z0-9-]+)")
+WORKTREE_NAME = re.compile(r"/worktree:([a-z0-9-]+)")
+WORKTREE_SKILLS = os.path.join(os.path.dirname(PLUGIN_ROOT), "worktree", "skills")
 TABLE_ROW = re.compile(r"^\| `([a-z_]+)` \| ([^|]+?) \| ([^|]+?) \|$", re.M)
 
 
@@ -63,12 +65,18 @@ class SkillDocsTest(unittest.TestCase):
                 with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), banned=banned):
                     self.assertNotIn(banned, text)
 
-    def test_flow_names_exist(self):
-        skills = set(os.listdir(SKILLS))
+    def assert_names_exist(self, pattern, skills_dir):
+        skills = set(os.listdir(skills_dir))
         for doc in DOCS:
-            for name in set(FLOW_NAME.findall(read(doc))):
+            for name in set(pattern.findall(read(doc))):
                 with self.subTest(doc=os.path.relpath(doc, PLUGIN_ROOT), name=name):
                     self.assertIn(name, skills)
+
+    def test_flow_names_exist(self):
+        self.assert_names_exist(FLOW_NAME, SKILLS)
+
+    def test_worktree_names_exist(self):
+        self.assert_names_exist(WORKTREE_NAME, WORKTREE_SKILLS)
 
     def test_gate_sections_that_pr_and_revise_follow_exist(self):
         gate = read(os.path.join(SKILLS, "gate", "SKILL.md")).split("\n")
