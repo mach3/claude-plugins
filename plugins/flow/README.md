@@ -53,7 +53,7 @@ Drafts a GitHub issue from your request and the conversation, shows the whole dr
 
 #### `/flow:plan`
 
-Investigates an issue and the code, asks you about the decisions it cannot make alone, red-teams the approach, and has a lower-tier model check that the plan can be implemented without guessing. After you approve the plan, it writes it into the issue body, together with any fixes to statements in the issue that the plan's decisions overturned. Work that belongs elsewhere is split off into a new issue through `/flow:issue`.
+Investigates an issue and the code, asks you about the decisions it cannot make alone, red-teams the approach, and has a lower-tier model check that the plan can be implemented without guessing. For code that judges text by patterns or keywords, the plan lists the inputs the code must and must not match, and each becomes a test. After you approve the plan, it writes it into the issue body, together with any fixes to statements in the issue that the plan's decisions overturned. Work that belongs elsewhere is split off into a new issue through `/flow:issue`.
 
 #### `/flow:build`
 

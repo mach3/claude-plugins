@@ -173,14 +173,43 @@ In a Japanese plan, the step fields and the table columns are:
 | Path | パス |
 | Symbol | 対象 |
 | Responsibility | 変更の責務 |
+| Input | 入力 |
+| Project state | 前提の状態 |
+| Kind | 種類 |
+| Result | 結果 |
 
-For every step, state the exact file and symbol, intended outcome, non-obvious contract or edge case, and relevant existing pattern. State ordering when one step depends on another. Include new and changed tests with the behavior they prove, not only filenames.
+For every step, state the exact file and symbol, intended outcome, non-obvious contract or edge case, and relevant existing pattern. State ordering when one step depends on another. Include new and changed tests with the behavior they prove, not only filenames. When the change adds or changes a text heuristic, also list its inputs as [Text heuristics](#text-heuristics) says.
 
 Avoid full implementation code, routine import instructions, or details that compiler, lint, and tests make self-correcting. Include details whose omission could produce a plausible but wrong implementation, an expensive dead end, or an undetected scope violation.
 
 Then check each step in the opposite direction. If the implementation agent could not reasonably read the step in more than one way, or if writing the step took nearly as much effort as implementing it, cut it back to the outcome and the contract.
 
 Prefer 3–8 outcome-oriented steps. If a coherent plan needs substantially more, recommend splitting the issue before approval.
+
+### Text heuristics
+
+A text heuristic is code that decides something from text or names that people write freely, by a pattern, a keyword, a substring or a guess: a check of the commands a document mentions, of the `@path` imports in its prose, or of the key names in a settings file that look like secrets. Code that only parses text in a defined format, such as a JSON file or a version number, is not one, and neither is a judgment a model makes.
+
+When the change adds or changes one, state its rule in the step: what text it reads, what it matches and what it leaves out, precisely enough to tell the result of any input. Do not cut the rule or its table back as over-specified. Under Tests and verification, put one table of inputs for each thing the code decides, covering the whole way from the raw text to the final result, and a list item that says each row is a test:
+
+```markdown
+| Input | Project state | Kind | Result |
+|---|---|---|---|
+| ``Use `pnpm`, never `npm`.`` | `pnpm-lock.yaml` exists | prohibition | no finding |
+```
+
+- **Input**: in the form the real text has, markup included, so that it reaches the decision. A check that reads only code spans never sees `npm` without the backticks above, and the test would pass whatever the check does. For a fenced block, name the block and give its line, as in ``in a `sh` block: npm install``, and write `|` as `\|`, saying in the list item that it stands for `|`. The plan is published in the issue, so replace every secret, personal name and local path with a made-up one.
+- **Project state**: the state in which the rule is most likely to be wrong, or `—` when the result depends on none. For a check of `@path` imports, `@types/node` tests nothing unless a `types/` directory exists. For the ordinary input, it is the state in which the rule must act.
+- **Kind**: one ordinary input the rule must act on (report, extract or change), not only read, and one input of each kind below that can occur in the text. The examples only show the kinds; take the wording of the inputs from the text this rule will read. In the plan's language, label the first as ordinary, and an input that stands for several kinds with all of them.
+  - placeholder: `npm run <script>`
+  - prohibition or negation: "never `npm`"
+  - a name that contains the keyword, or fits the pattern, and means something else: `TOKEN_FILE` for `TOKEN`
+  - the same token with another meaning: `@types/node`, a package and not an import
+  - valid for a reason the rule does not look at: `npm start` without a `start` script, in a project with a `server.js`
+  - another spelling of what the rule must act on: `X-API-Key` for `API_KEY`
+- **Result**: what is right, also when that means the rule acts on it: a real key in a sentence that starts with "never" is still leaked. When the rule the plan describes does not give that result, change the rule. Ask the user (Step 3) when what is right is a product decision, or when getting it right would cost more than it is worth; record an accepted wrong result in Decisions as a known limit, and put the accepted result in the row.
+
+The ordinary input always has a row. Under the table, name each other kind that has none, with the reason it cannot occur or, for a change to an existing heuristic, the reason the change cannot alter its result.
 
 ## 4.5. Issue Body Consistency Gate
 
@@ -211,6 +240,17 @@ Before showing the draft to the user, spawn one read-only reviewer subagent with
 
 Provide the reviewer the repository root, issue number or URL, issue title, the revised issue body from Step 4.5 (not the original), complete plan draft, and key evidence paths. Tell it to report any remaining conflict between the issue body and the plan as a blocker. If Step 3.1 filed issues, also provide their numbers and bodies, and tell it to report as a blocker any scope that falls between this plan and a new issue or is claimed by both. Tell it not to edit files or mutate GitHub and not to propose unrelated redesigns.
 Paste the issue body, the plan and any new issue bodies into the prompt itself; do not pass a file path for them. The subagent may not be allowed to read files in your scratchpad, and a body it cannot read leaves it to guess.
+
+When the change adds or changes code that reads text or names people write, paste the [Text heuristics](#text-heuristics) section into the prompt too, as the standard the plan has to meet, not as work for the reviewer. Do the same in the re-review when a revision is the first to add such code. Tell the reviewer to report as a blocker:
+
+- a text heuristic the change adds or changes that has no table, or whose rule the plan does not state precisely enough to tell the results;
+- a table without an ordinary input;
+- a kind with neither a row nor a reason, or with a reason the repository contradicts;
+- a row that would pass even if the rule were wrong, because its input does not reach the decision or its project state hides the mistake;
+- a result that is not what is right, unless Decisions records it as a known limit;
+- a result that the rule the plan states does not give.
+
+Tell it not to report the table or the rule as over-specified.
 
 Require this response shape:
 
