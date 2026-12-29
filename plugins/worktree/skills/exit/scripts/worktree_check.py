@@ -10,7 +10,8 @@ usage:
         branch       the branch checked out here (short name)
         dirty        `git status --porcelain` lines, untracked files included
                      whatever status.showUntrackedFiles says
-        submodules   `git submodule status --recursive` lines of initialised submodules
+        submodules   `git submodule status --recursive` lines of initialised submodules, or
+                     the git directory a deinitialised one left behind
 
 Exits 1 with a message outside a git repository, in the main worktree, or on a
 detached HEAD.
