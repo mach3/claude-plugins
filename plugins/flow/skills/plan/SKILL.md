@@ -200,7 +200,7 @@ When the change adds or changes one, state its rule in the step: what text it re
 
 - **Input**: in the form the real text has, markup included, so that it reaches the decision. A check that reads only code spans never sees `npm` without the backticks above, and the test would pass whatever the check does. For a fenced block, name the block and give its line, as in ``in a `sh` block: npm install``, and write `|` as `\|`, saying in the list item that it stands for `|`. The plan is published in the issue, so replace every secret, personal name and local path with a made-up one.
 - **Project state**: the state in which the rule is most likely to be wrong, or `—` when the result depends on none. For a check of `@path` imports, `@types/node` tests nothing unless a `types/` directory exists. For an ordinary input, it is the state in which the rule must act on that input.
-- **Kind**: what the row tests. Its test must fail when the rule gets that wrong, whatever else the input contains, unless Decisions records the result as a known limit. "never `npm run <script>`" does not test a prohibition: a rule that skips placeholders passes it and still reports "never `npm`". A row may test several kinds, labelled with all of them, only when its test fails for a mistake in any one of them. The table needs an ordinary input of its own, labelled as ordinary in the plan's language, for each keyword or pattern that makes the rule act (report, extract or change), not only read; each alternative of a regular expression and each entry of a list written in the rule counts as one. It also needs, once for the whole rule, one input of each kind below that can occur in the text. The examples only show the kinds; take the wording of the inputs from the text this rule will read.
+- **Kind**: what the row tests. Its test must fail when the rule gets that wrong, whatever else the input contains, unless Decisions records the result as a known limit. "never `npm run <script>`" does not test a prohibition: a rule that skips placeholders passes it and still reports "never `npm`". A row may test several kinds, labelled with all of them, only when its test fails for a mistake in any one of them. The table needs an ordinary input of its own, labelled as ordinary in the plan's language, for each keyword or pattern that makes the rule act (report, extract or change), not only read; each alternative of a regular expression and each entry of a list written in the rule counts as one. Each table also needs, once and not for each keyword, one input of each kind below that can occur in the text it is about. The examples only show the kinds; take the wording of the inputs from the text this rule will read.
   - placeholder: `npm run <script>`
   - prohibition or negation: "never `npm`"
   - a name that contains the keyword, or fits the pattern, and means something else: `TOKEN_FILE` for `TOKEN`
@@ -209,7 +209,7 @@ When the change adds or changes one, state its rule in the step: what text it re
   - another spelling of what the rule must act on: `X-API-Key` for `API_KEY`
 - **Result**: what is right, also when that means the rule acts on it: a real key in a sentence that starts with "never" is still leaked. When the rule the plan describes does not give that result, change the rule. Ask the user (Step 3) when what is right is a product decision, or when getting it right would cost more than it is worth; record an accepted wrong result in Decisions as a known limit, and put the accepted result in the row.
 
-At least one ordinary input always has a row. Under the table, name each keyword or pattern left without an ordinary input and each kind left without a row, with the reason it cannot occur or, for a change to an existing heuristic, the reason the change cannot alter its result.
+At least one ordinary input always has a row. Under each table, name each keyword or pattern left without an ordinary input and each kind left without a row, with the reason it cannot occur or, for a change to an existing heuristic, the reason the change cannot alter its result.
 
 ## 4.5. Issue Body Consistency Gate
 
@@ -245,7 +245,7 @@ When the change adds or changes code that reads text or names people write, past
 
 - a text heuristic the change adds or changes that has no table, or whose rule the plan does not state precisely enough to tell the results;
 - a table without an ordinary input;
-- a keyword or pattern that makes the rule act without an ordinary input of its own, or a kind without a row, when the plan gives no reason, one that section does not accept, or one the repository contradicts;
+- a keyword or pattern that makes the rule act without an ordinary input of its own, or a kind without a row in one of the tables, even when another table has one, when the plan gives no reason, one that section does not accept, or one the repository contradicts;
 - a row that would pass even if the rule got wrong what the row tests, or any one of the kinds it is labelled with, because its input does not reach the decision, or its project state or something else in the input hides the mistake, unless Decisions records its result as a known limit;
 - a result that is not what is right, unless Decisions records it as a known limit;
 - a result that the rule the plan states does not give.
