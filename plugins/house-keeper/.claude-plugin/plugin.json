@@ -1,11 +1,11 @@
 {
   "name": "house-keeper",
-  "description": "Skills for the periodic upkeep of a project: deps-audit (resolve vulnerable dependencies by risk) and deps-outdated (update outdated dependencies in verified batches), for pnpm, npm and yarn, and actions-outdated (update the GitHub Actions a repository uses, and report retired runner labels)",
+  "description": "Skills for the periodic upkeep of a project: deps-audit (resolve vulnerable dependencies by risk) and deps-outdated (update outdated dependencies in verified batches), for pnpm, npm and yarn, actions-outdated (update the GitHub Actions a repository uses, and report retired runner labels), and dead-code (remove unused files, exports and dependencies found by knip in verified batches)",
   "author": {
     "name": "mach3"
   },
   "homepage": "https://github.com/mach3/claude-plugins",
   "repository": "https://github.com/mach3/claude-plugins",
   "license": "MIT",
-  "keywords": ["dependencies", "audit", "outdated", "security", "pnpm", "npm", "yarn", "github-actions"]
+  "keywords": ["dependencies", "audit", "outdated", "security", "pnpm", "npm", "yarn", "github-actions", "knip", "dead-code"]
 }
