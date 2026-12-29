@@ -4,7 +4,7 @@ What knip reports is only a candidate: it does not follow every way a file, an e
 
 | State | What happens |
 |---|---|
-| **in use** | kept, and shown with the place that uses it |
+| **in use** | kept, and shown with the place that uses it. Removed only when the user names it and confirms what would break, and never when it also fits "report only" |
 | **report only** | never removed by this skill |
 | **doubtful** | removed only when the user names it, or the group it is in |
 | **removable** | removed once the plan is approved |
@@ -23,13 +23,15 @@ Search the tracked files and the untracked ones git does not ignore, without the
 
 **A package others can import by path**: one without `"private": true` in its `package.json`, and either without an `exports` field or with a pattern in it such as `"./*"`. Its files and exports are doubtful, because nothing in the repository shows who uses them. Do not repeat this for each finding: make one group per package, and ask one question.
 
+**A published package whose entry point is build output**: one without `"private": true` where `exports`, `main`, `module`, `types` or `bin` names a file that does not exist or that git ignores, such as `./dist/main.js`. knip cannot always tell which source file it is built from, and then reports the source of the whole package as unused. When such a source file is reported, find it (the build config, `tsconfig.json`, a file of the same name in the source directory). It is in use, with the field of the manifest as the place that uses it, so it becomes an entry. When you cannot tell which one it is, the reported files and exports of the package are doubtful, as one group. When more than half of the files are reported, Step 1 of the skill comes first: propose this entry there, and wait.
+
 ## Files
 
 | State | When |
 |---|---|
-| in use | a file that stays names it by a path that leads to it: an import knip did not follow, `<script src>`, a config file, a script, CI, a Dockerfile |
+| in use | a file that stays names it by a path that leads to it: an import knip did not follow, `<script src>`, a config file, a script, CI, a Dockerfile; or it is the source of a published package's entry point (above) |
 | report only | git does not track it, or its header says that a tool generated it |
-| doubtful | a template string, a glob or a directory scan in a file that stays can reach it; it declares global types (see below); it looks like a test, a migration or a story, or lies where an installed tool looks by convention; its package can be imported by path |
+| doubtful | a template string, a glob or a directory scan in a file that stays can reach it; it declares global types (see below); it looks like a test, a migration or a story, or lies where an installed tool looks by convention; its package can be imported by path, or its entry point could not be traced to a source file (above) |
 | removable | none of these |
 
 Only a glob that loads files when the program runs or is built counts. `include` in a `tsconfig.json`, and the globs of a linter, a formatter or a coverage report, reach every file and show no use. One kind of file does work through `include` alone: a TypeScript file (`.ts` or `.d.ts`) with `declare global` or `declare module`, or one that declares something and has no import or export. Nothing imports it, and without it other files no longer typecheck.
@@ -46,7 +48,7 @@ These are the findings under `exports` and `types`.
 |---|---|
 | in use | a file that stays reads it from this module in a way knip does not follow, such as `mod.name` on a dynamic import |
 | report only | see the list below |
-| doubtful | a file that stays takes the whole module (a dynamic import, `import * as`, `require`) and reads it by a computed key, goes through its names or passes it on; an installed tool or framework may read a name like this from a file like this by convention; its declaration does something when it runs (a call, `new`, `await`, a decorator, a static block); its package can be imported by path |
+| doubtful | a file that stays takes the whole module (a dynamic import, `import * as`, `require`) and reads it by a computed key, goes through its names or passes it on; an installed tool or framework may read a name like this from a file like this by convention; its declaration does something when it runs (a call, `new`, `await`, a decorator, a static block); its package can be imported by path, or its entry point could not be traced to a source file (above) |
 | removable | none of these |
 
 Report only:
@@ -95,6 +97,8 @@ These are the findings under `dependencies` and `devDependencies`.
 | doubtful | see the list below |
 | removable | none of these |
 
+**A finding under `devDependencies` that the same manifest also lists under `dependencies`** is a duplicate line: it is removable whatever uses the package, because the other line stays.
+
 Two kinds of text name a package without using it:
 
 - **Another workspace that declares the package itself.** For a finding in the manifest of a workspace, look at the files of that workspace, at the scripts, CI files and Dockerfiles that run something in it, and at the workspaces that use the package without declaring it: npm and yarn can still resolve it for them, and `unlisted` names them. For a finding in the root manifest, leave out only the workspaces that declare the package
@@ -103,11 +107,14 @@ Two kinds of text name a package without using it:
 Doubtful:
 
 - an installed package lists it as a peer dependency, an optional one included. Look at every installed package, not only the direct dependencies: search the lockfile for the name under `peerDependencies`. The lockfile of yarn v1 and an npm lockfile with `lockfileVersion` 1 do not hold them, so search the `package.json` files in `node_modules` there
+- the same manifest also lists it under `peerDependencies`: the package asks its own users to install it
 - it provides a command that nothing names: someone may run it by hand
 - it is a plugin or preset that a tool can load by its name
 - the project uses Plug'n'Play: there is no `node_modules` for knip to read, so this holds for every dependency
 
 **To remove them**, run one command per manifest, with all its approved packages: `pnpm remove`, `npm uninstall` or `yarn remove`. For a workspace, narrow it as "Applying a batch" in the verification strategy says. At the root of a yarn v1 workspaces project, add `-W`.
+
+These commands delete the package from every list of that manifest. So when it is in another one too, such as `peerDependencies`, or `dependencies` for a finding under `devDependencies`, do not use them for it: delete only the line knip reported, and run `pnpm install`, `npm install` or `yarn install`.
 
 Afterwards, compare the lockfile with the last checkpoint. **A package version that was not there before is a failed check.** Changed flags (npm adds `"dev": true` to a package that only a dev dependency still needs) and changed peer suffixes in keys (pnpm) are normal. A catalog entry that nothing uses any more stays, and is reported.
 

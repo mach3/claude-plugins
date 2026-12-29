@@ -59,11 +59,13 @@ It never runs `pnpm audit --fix` or `npm audit fix`, which change more than the 
 Finds unused files, exports and dependencies with `knip`, checks each finding against the repository, and removes the approved ones in three batches: files, then exports, then dependencies. Each batch gets the full suite, against a baseline taken before the first one.
 
 - **Removed when you approve the plan**: findings for which the repository shows no use. An unused export that its own file still uses loses only the word `export`; otherwise its declaration goes too
-- **Removed only when you name them**: doubtful findings, such as a file that a template string or a glob may load, a test, a declaration that does something when it runs, a peer dependency of another package, and files and exports that others can import from a published package by path
-- **Only reported**: CommonJS exports, enum members, duplicate exports, files git does not track or a tool generated, and packages that are used but not declared
+- **Removed only when you name them**: doubtful findings, such as a file that a template string or a glob may load, a test, a declaration that does something when it runs, a peer dependency of this or another package, and files and exports that others can import from a published package by path
+- **Only reported**: CommonJS exports, a statement that also exports a name in use (`export const { a, b } = o`), enum members, duplicate exports, files git does not track or a tool generated, and packages that are used but not declared
 - **Kept with everything they use**: a file that stays also keeps the exports and packages only it uses
 
-No check shows that a file loaded only at run time is missing, so look at the plan closely when the project has few tests. The plan says which checks are missing.
+No check shows that a file loaded only at run time is missing, so look at the plan closely when the project has few tests. The plan says which checks are missing. When a list has more than about 50 rows, the plan shows the counts by directory or manifest and names a file outside the repository that holds the full list. Your approval covers that list.
+
+Something shown as in use stays unless you name it and confirm once more, after seeing what would stop working.
 
 `knip` executes config files of the project, such as `vite.config.ts`, to read them. Settings against false reports live in a temporary config outside the repository, and are saved in the project's own `knip` settings only when you ask. What only tests use is not found.
 
