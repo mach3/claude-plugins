@@ -3,7 +3,7 @@ import os
 import re
 import unittest
 
-from helpers import SECRET, Project, coverage, git, of, quotes, report_without_secret
+from helpers import SECRET, Project, coverage, git, of, quotes, report_without_secret, write
 
 MCP = json.dumps({"mcpServers": {"used": {"command": "u"}, "idle": {"command": "i"},
                                   "off": {"command": "o"}}})
@@ -148,6 +148,58 @@ class M1Test(unittest.TestCase):
         self.assertEqual(coverage(r, "M1")["status"], "skipped")
         self.assertIn("cannot read", coverage(r, "M1")["reason"])
         self.assertEqual(of(r, "M1"), [])
+
+    def test_a_session_directory_that_cannot_be_searched_is_skipped(self):
+        p = project(self)
+        t = Transcripts(p)
+        t.sessions(10)
+        session = os.path.join(t.dir, "s00")
+        write(os.path.join(session, "subagents", "a.jsonl"),
+              record("assistant", t.cwd, tools=["mcp__idle__x", "mcp__used__x"]) + "\n")
+        os.chmod(session, 0)
+        self.addCleanup(os.chmod, session, 0o755)
+        if os.access(session, os.X_OK):
+            self.skipTest("running as a user who can read any file")
+        r = p.report(self)
+        self.assertEqual(coverage(r, "M1")["status"], "skipped")
+        self.assertIn("cannot read", coverage(r, "M1")["reason"])
+        self.assertEqual(of(r, "M1"), [])
+
+    def test_a_subagents_directory_that_cannot_be_read_is_skipped(self):
+        p = project(self)
+        t = Transcripts(p)
+        t.sessions(10)
+        sub = os.path.join(t.dir, "s00", "subagents")
+        os.makedirs(sub)
+        os.chmod(sub, 0)
+        self.addCleanup(os.chmod, sub, 0o755)
+        if os.access(sub, os.R_OK):
+            self.skipTest("running as a user who can read any file")
+        r = p.report(self)
+        self.assertEqual(coverage(r, "M1")["status"], "skipped")
+        self.assertIn("cannot read", coverage(r, "M1")["reason"])
+
+    def test_a_subagent_transcript_that_is_gone_when_read_is_skipped(self):
+        p = project(self)
+        t = Transcripts(p)
+        t.sessions(10)
+        sub = os.path.join(t.dir, "s00", "subagents")
+        os.makedirs(sub)
+        os.symlink(os.path.join(sub, "gone"), os.path.join(sub, "a.jsonl"))
+        r = p.report(self)
+        self.assertEqual(coverage(r, "M1")["status"], "skipped")
+        self.assertIn("cannot read", coverage(r, "M1")["reason"])
+
+    def test_sessions_without_a_subagents_directory_count(self):
+        p = project(self)
+        t = Transcripts(p)
+        t.sessions(10)
+        for i in range(10):
+            os.makedirs(os.path.join(t.dir, "s%02d" % i))
+        write(os.path.join(t.dir, "s01", "subagents"), "")
+        r = p.report(self)
+        self.assertEqual(coverage(r, "M1")["status"], "ran")
+        self.assertEqual(quotes(r, "M1"), ["mcpServers.idle", "mcpServers.used"])
 
     def test_no_transcripts_is_skipped(self):
         r = project(self).report(self)

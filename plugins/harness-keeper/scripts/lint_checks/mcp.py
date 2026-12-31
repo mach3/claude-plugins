@@ -151,10 +151,13 @@ def _sessions(h, roots, since):
                         or (first or last) < since):
                     continue
                 sub = os.path.join(directory, name[:-len(".jsonl")], "subagents")
-                if os.path.isdir(sub):
-                    for agent in sorted(os.listdir(sub)):
-                        if agent.endswith(".jsonl"):
-                            calls += _scan(os.path.join(sub, agent))[3]
+                try:
+                    agents = sorted(os.listdir(sub))
+                except (FileNotFoundError, NotADirectoryError):
+                    agents = []
+                for agent in agents:
+                    if agent.endswith(".jsonl"):
+                        calls += _scan(os.path.join(sub, agent))[3]
             except OSError as e:
                 raise Skip("cannot read a transcript in %s: %s" % (directory, e))
             sessions.append((first or last, last, calls))

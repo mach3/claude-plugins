@@ -168,6 +168,8 @@ def d1(h):
 
 
 def _path_token(token):
+    if "..." in token:
+        return None
     token = report.normalize_file(token.rstrip(".,;)").split("#")[0]).rstrip("/")
     if "/" not in token or token.startswith(("/", "-")) or PLACEHOLDER.search(token):
         return None

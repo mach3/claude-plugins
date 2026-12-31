@@ -178,6 +178,19 @@ class D2Test(unittest.TestCase):
         })
         self.assertEqual(of(r, "D2"), [])
 
+    def test_a_token_with_an_ellipsis_is_not_judged(self):
+        r = lint(self, {"CLAUDE.md": "`docs/set...` `docs/set...,` `docs/gone.md#...` "
+                                     "`docs/.../set`\n",
+                        "docs/install.md": "x\n"})
+        self.assertEqual(of(r, "D2"), [])
+
+    def test_punctuation_and_a_fragment_are_not_part_of_the_path(self):
+        r = lint(self, {"CLAUDE.md": "`docs/set.` `docs/lost).` `docs/gone.md#<section>` "
+                                     "`docs/two..` `docs/comma,`\n",
+                        "docs/install.md": "x\n"})
+        self.assertEqual(quotes(r, "D2"), ["docs/comma", "docs/gone.md", "docs/lost",
+                                           "docs/set", "docs/two"])
+
 
 class D3Test(unittest.TestCase):
     def test_a_named_manager_and_another_package_are_not_judged(self):
