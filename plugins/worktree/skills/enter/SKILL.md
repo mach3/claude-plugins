@@ -59,5 +59,5 @@ If it refuses, report its message as it is and stop. From inside a worktree sess
 Report the worktree's path and branch, the note from step 2 when it gave one, and:
 
 - a worktree entered by path is not removed when the session ends;
-- `/worktree:leave` returns the session and keeps the worktree, and `/worktree:exit` removes it and its branch;
+- `/worktree:leave` returns the session and keeps the worktree. `/worktree:exit` removes a worktree directly under `.claude/worktrees/`, and gives the commands that remove any other;
 - when the session was already in another worktree, that one is left on disk as it was.

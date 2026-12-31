@@ -30,7 +30,7 @@ Otherwise report:
 
 - the directory the session is now in;
 - the worktree's path and branch, which stay on disk;
-- the worktree is no longer removed when the session ends: `/worktree:enter <name>` goes back into it, and `/worktree:exit` from inside it removes it and its branch.
+- the worktree is no longer removed when the session ends: `/worktree:enter <name>` goes back into it, and `/worktree:exit` from inside it removes it when it is directly under `.claude/worktrees/`, and otherwise gives the commands that do.
 
 ## Never
 

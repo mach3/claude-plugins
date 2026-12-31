@@ -50,15 +50,22 @@ Returns the session to the directory it was in before it entered the worktree, w
 
 ### `/worktree:exit`
 
-Removes the worktree the session is in, and its branch:
+Removes the worktree the session is in, when it is directly under `.claude/worktrees/`, with Claude Code's `ExitWorktree` tool. The tool also works where the Bash sandbox keeps git from removing a worktree:
 
-1. Checks the worktree: it stops when there are uncommitted or untracked files (counted even when `status.showUntrackedFiles` is `no`), initialised submodules, the git directory a deinitialised submodule left behind, or a detached HEAD, or when it is the main worktree. The session stays where it is
-2. Returns the session with `ExitWorktree` and `keep`. That also releases the lock Claude Code holds on a worktree it created. When the directory the session was started in no longer exists, it does not call `ExitWorktree`, and when `ExitWorktree` still leaves the session in the worktree, it does not go on to step 3. In both cases it removes nothing and gives the commands to remove the worktree and its branch from the main checkout after the session ends, with `git worktree unlock` when the lock is this session's or names no running process; for a lock that names another running process, it gives no commands
-3. Runs `skills/exit/bin/worktree_remove.py`, which asks for your permission. It removes nothing when the branch has commits that `git branch -d` would refuse to lose, judged against the branch's upstream when that ref exists and otherwise against HEAD of the directory the session returned to. Otherwise it runs `git worktree remove` and `git branch -d`
+1. Checks the worktree: it stops when there are uncommitted or untracked files (counted even when `status.showUntrackedFiles` is `no`), initialised submodules, the git directory a deinitialised submodule left behind, or a detached HEAD, or when it is the main worktree. It also stops when the branch `worktree-<name>`, which is deleted with the worktree, has commits that no other local branch and no remote-tracking branch has. The session stays where it is
+2. When the session entered the worktree with `/worktree:enter`, leaves it with `keep` and enters it again by name, because `ExitWorktree` does not remove a worktree entered by path
+3. Removes the worktree and `worktree-<name>`. It does not ask when there are no new commits: running the skill is the request. When there are, it shows which branch is kept and which is deleted, and asks; after you agree, it checks the worktree again before it removes anything
+4. Reports each branch that is left, such as the task branch you switched to, with the `git branch -d` command that deletes it. It never deletes one itself
 
-It works the same for a worktree made by `/worktree:init`, entered with `/worktree:enter`, or made with `git worktree add`. It never forces: a locked worktree, or one that git otherwise refuses to remove, is reported and kept. When git fails partway through deleting the files, it has already unregistered the worktree; the report names the directory left behind for you to delete. When step 3 stops, the session stays in the directory it returned to, and the worktree is kept and no longer removed when the session ends; fix the cause (for example pull the main checkout after merging the pull request), then `/worktree:enter` and `/worktree:exit` again. A squash-merged branch whose upstream ref is gone never counts as merged; delete it yourself.
+A worktree made with `git worktree add` directly under `.claude/worktrees/` is removed the same way. For a worktree anywhere else, for one with a stale lock, and for one entered by path by a session that was started in another linked worktree, it returns the session, removes nothing, and gives the commands that remove the worktree and its branches. For a lock that names another running process, it gives no commands. When the directory the session was started in no longer exists, or `ExitWorktree` leaves the session in the worktree, it gives the commands to run after the session ends.
 
-Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied, are deleted with it, as Claude Code's own cleanup does.
+When it stops after step 2, it returns the session and keeps the worktree, as `/worktree:leave` does.
+
+Know before you run it:
+
+- Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied, are deleted with it, as Claude Code's own cleanup does.
+- Another session that entered the same worktree with `/worktree:enter` holds no lock, so the check does not notice it. `ExitWorktree` can refuse when it sees that session running; when it does not, that session loses its directory.
+- A remote-tracking branch counts as having a commit even when the branch is gone from the remote. A squash-merged `worktree-<name>` without one counts as having commits of its own; delete that worktree yourself.
 
 ### Scripts
 
@@ -66,10 +73,9 @@ Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied
 |---|---|
 | `skills/setup/scripts/worktree_files.py` | `scan` lists the candidates with their status (`new`, `same`, `differs`, `blocked`), a masked summary of each difference, and what it skipped and why. `copy` creates new files exclusively, and replaces a differing file only with `--overwrite` and the content hash shown to you, after a backup into the worktree's git directory; the new contents are staged there too, never in the working tree |
 | `skills/setup/scripts/setup_steps.py` | Lists the setup commands the files at the worktree root call for |
-| `skills/exit/scripts/worktree_check.py` | Read-only: the current worktree's path and branch, its uncommitted and untracked files, and its initialised submodules or, when there are none, the git directory a deinitialised one left behind; refuses the main worktree and a detached HEAD |
+| `skills/exit/scripts/worktree_check.py` | Read-only: the current worktree's path, name and branch, the main worktree's path, the branch `worktree-<name>` and the commits only it has, the worktree's uncommitted and untracked files, and its initialised submodules or, when there are none, the git directory a deinitialised one left behind; refuses the main worktree and a detached HEAD |
 | `scripts/session_dirs.py` | Read-only: the directory the session was started in, where `ExitWorktree` returns, and whether it is in a linked worktree or gone; the current worktree, and whether its lock is this session's, another running process's, or stale. It reads the session's transcript, an internal Claude Code format, and reports `unknown` when it cannot |
 | `scripts/worktree_list.py` | Not run on its own: the parser of `git worktree list --porcelain -z` that `worktree_files.py` and `worktree_check.py` share |
-| `skills/exit/bin/worktree_remove.py` | From outside the worktree: refuses when it is dirty or its branch has unmerged commits, otherwise runs `git worktree remove` and `git branch -d`, never forced |
 
 The setup scripts and `worktree_check.py` run git only in the current worktree: the main checkout is read as plain files, and the worktree's own ignore rules decide what counts as ignored. Claude Code's worktree-isolated sessions refuse git commands that run outside their worktree.
 
@@ -78,8 +84,6 @@ The setup scripts and `worktree_check.py` run git only in the current worktree: 
 A skill's `allowed-tools` lets its scripts run without asking, but only until the turn ends: after you reply to an approval, every script call would ask again. The plugin's PreToolUse hook (`hooks/allow_scripts.py`) allows a Bash command when the whole command is `python3` running one of this plugin's own scripts (`scripts/*.py` or `skills/*/scripts/*.py`) with plain arguments. Anything else, including any shell syntax such as `;`, `|`, `>` or `$`, is left to your permission rules and other hooks.
 
 Because of this hook, `worktree_files.py copy` runs without a permission prompt. Its own checks keep it safe: it copies only current candidates, never replaces a file without `--overwrite` and the matching hash, and backs up what it replaces.
-
-`skills/exit/bin/worktree_remove.py` is kept outside `scripts/` on purpose, so the hook does not allow it: removing a worktree and deleting its branch always asks for your permission, and the prompt shows the path and the branch.
 
 ## License
 
