@@ -12,8 +12,9 @@ usage:
                          otherwise null
         branch           the branch checked out here (short name)
         worktree_branch  the local branch worktree-<name>, which Claude Code deletes with the
-                         worktree, or null when there is none; an exact match, otherwise one
-                         that differs only in case
+                         worktree, or null when there is none
+                         Both are spelled as the ref is, also when HEAD or <name> differs from
+                         it in case and git resolves the two to one branch
         dirty            `git status --porcelain` lines, untracked files included
                          whatever status.showUntrackedFiles says
         submodules       `git submodule status --recursive` lines of initialised submodules,
@@ -85,13 +86,14 @@ def worktree_name(main, worktree):
     return name if parent == os.path.realpath(os.path.join(main, ".claude", "worktrees")) else None
 
 
-def worktree_branch(worktree, name):
-    if name is None:
-        return None
-    wanted = "worktree-" + name
+def real_branch(worktree, wanted):
     branches = lines(git(worktree, "for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"))
     if wanted in branches:
         return wanted
+    # Where the file system ignores case, git finds a loose ref under another case. Elsewhere
+    # a branch that differs in case is another branch, which Claude Code does not delete.
+    if not try_git(worktree, "rev-parse", "--verify", "--quiet", "refs/heads/" + wanted)[0]:
+        return None
     return next((b for b in branches if b.lower() == wanted.lower()), None)
 
 
@@ -114,16 +116,18 @@ def check(cwd):
         raise ExitError("%s is the main worktree, not a linked one" % here)
     if here not in linked:
         raise ExitError("%s is not in git worktree list" % here)
-    branch = entries[1 + linked.index(here)].get("branch", "")
-    if not branch.startswith("refs/heads/"):
+    ref = entries[1 + linked.index(here)].get("branch", "")
+    if not ref.startswith("refs/heads/"):
         raise ExitError("%s has a detached HEAD; check out a branch first" % here)
     name = worktree_name(main_worktree, here)
-    own_branch = worktree_branch(here, name)
+    branch = ref[len("refs/heads/"):]
+    branch = real_branch(here, branch) or branch
+    own_branch = real_branch(here, "worktree-" + name) if name else None
     return {
         "worktree": here,
         "main": main_worktree,
         "name": name,
-        "branch": branch[len("refs/heads/"):],
+        "branch": branch,
         "worktree_branch": own_branch,
         "dirty": dirty(here),
         "submodules": submodules(here),

@@ -1,4 +1,5 @@
 import os
+import subprocess
 import tempfile
 import unittest
 
@@ -22,6 +23,12 @@ class CheckTest(unittest.TestCase):
     def commit(self, worktree, subject="work"):
         git(worktree, "commit", "-q", "--allow-empty", "-m", subject)
         return git(worktree, "log", "-1", "--format=%h %s")
+
+    def needs_case_insensitive_refs(self):
+        try:
+            git(self.main, "rev-parse", "--verify", "--quiet", "refs/heads/MAIN")
+        except subprocess.CalledProcessError:
+            self.skipTest("git tells the case of branch names apart here")
 
     def check(self, worktree):
         return run_json(self, CHECK, cwd=worktree)
@@ -101,11 +108,26 @@ class CheckTest(unittest.TestCase):
         out = self.check(wt)
         self.assertEqual((out["name"], out["worktree_branch"], out["lost"]), ("foo", None, []))
 
-    def test_finds_the_worktree_branch_when_only_case_differs(self):
+    def test_finds_the_worktree_branch_when_git_resolves_another_case_to_it(self):
+        self.needs_case_insensitive_refs()
         wt = self.linked("Foo", "worktree-foo")
         commit = self.commit(wt)
         out = self.check(wt)
         self.assertEqual((out["worktree_branch"], out["lost"]), ("worktree-foo", [commit]))
+
+    def test_a_branch_checked_out_in_another_case_is_the_worktree_branch(self):
+        self.needs_case_insensitive_refs()
+        wt = self.linked("Foo", "worktree-foo")
+        git(wt, "switch", "-q", "worktree-Foo")
+        out = self.check(wt)
+        self.assertEqual((out["branch"], out["worktree_branch"]), ("worktree-foo", "worktree-foo"))
+
+    def test_a_branch_git_tells_apart_by_case_is_not_the_worktree_branch(self):
+        wt = self.linked("Foo", "task")
+        git(self.main, "branch", "worktree-foo")
+        # git matches the name of a packed ref exactly, also on macOS.
+        git(self.main, "pack-refs", "--all")
+        self.assertIsNone(self.check(wt)["worktree_branch"])
 
     def test_names_a_worktree_when_the_worktrees_directory_is_a_symlink(self):
         elsewhere = os.path.join(self.tmp, "elsewhere")
