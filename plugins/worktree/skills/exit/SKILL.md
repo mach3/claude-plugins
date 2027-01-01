@@ -33,19 +33,19 @@ The session has not moved and nothing has changed.
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/session_dirs.py
 ```
 
-Take the first that applies:
+Below, `lock` is the one in the newest output of this script whose `current` is step 1's `worktree`; `status` and `start_dir` are from this run. Take the first that applies:
 
 1. `status` is `missing`: do not call `ExitWorktree`. Report that the session cannot return to `start_dir`, which no longer exists, and that nothing changed. When the session is in a worktree session Claude Code started, it still is: ending the session lets Claude Code remove the worktree itself, without asking if it holds no work and the session is unnamed, and asking otherwise. Then give the report in [Stuck](#stuck), saying its commands are for when the worktree is still there after the session ends.
-2. `name` is null, or `lock.holder` is `other` or `stale`: go to [step 5](#5-leave-and-give-commands).
+2. `name` is null, or `lock.holder` is `other`: go to [step 5](#5-leave-and-give-commands).
 3. `lock.holder` is `self`: go to [step 4](#4-remove).
-4. `lock` is null: go to [step 3](#3-enter-again) when `status` is `ok` or `unknown`, otherwise to [step 5](#5-leave-and-give-commands).
+4. Otherwise (no lock, or a `stale` one): go to [step 3](#3-enter-again) when `status` is `ok` or `unknown`, otherwise to [step 5](#5-leave-and-give-commands). Entering by name takes over the lock of a session that has ended, but not one that a person set.
 
 ## 3. Enter again
 
 1. Leave as in [Leave](#leave). Go on only when the session left.
 2. Run `git worktree list --porcelain`. When it fails, or no `worktree` line has exactly step 1's `worktree`, do not enter: `EnterWorktree` would create a new worktree of that name, and reset a leftover `worktree-<name>` branch. Give the report of [step 5](#5-leave-and-give-commands).
 3. Call `EnterWorktree` with `name` set to step 1's `name`, each `+` in it written as `/`: Claude Code stores the name `feat/x` as the directory `feat+x`, and refuses a `+`. When it refuses, give the report of step 5 with its message.
-4. Run `session_dirs.py` again. When `current` is step 1's `worktree` and `lock.holder` is `self`, go to [step 4](#4-remove). Otherwise leave as in [Leave](#leave) and give the report of step 5; when the session had entered or created another worktree, name it. When this run shows step 1's `worktree` with a lock whose holder is not `self`, go by that lock from here on, not by the one from step 2.
+4. Run `session_dirs.py` again. When `current` is step 1's `worktree` and `lock.holder` is `self`, go to [step 4](#4-remove). Otherwise leave as in [Leave](#leave) and give the report of step 5; when the session had entered or created another worktree, name it.
 
 ## 4. Remove
 
@@ -68,7 +68,7 @@ In every other case where this step stops without removing the worktree, the use
 
 ## 5. Leave and give commands
 
-Leave as in [Leave](#leave), and go on only when the session left. Say first that nothing has been removed, and that the worktree stays until the user runs the commands; when `lock.holder` was `other`, that it stays because of that lock. Say why this skill does not remove it: it is not directly under `.claude/worktrees/`, it has another lock than this session's, the session was started in a linked worktree or the main worktree is bare (`status` is `linked` or `bare`), or the reason that led here from step 3 or 4. Then give the [commands](#commands), to run now with `! `, going by the `lock` from step 2, or the newer one from step 3.
+Leave as in [Leave](#leave), and go on only when the session left. Say first that nothing has been removed, and that the worktree stays until the user runs the commands; when `lock.holder` was `other`, that it stays because of that lock. Say why this skill does not remove it: it is not directly under `.claude/worktrees/`, it has another lock than this session's, the session was started in a linked worktree or the main worktree is bare (`status` is `linked` or `bare`), or the reason that led here from step 3 or 4. Then give the [commands](#commands), to run now with `! `.
 
 ## Leave
 
@@ -80,7 +80,7 @@ Otherwise run `session_dirs.py` again, as in step 2. When its `current` is still
 
 ## Stuck
 
-Report that the worktree and its branches are kept, and the lock from `lock` (`null` means none) with its `reason`. Then give the [commands](#commands), to run after ending this session.
+Report that the worktree and its branches are kept, and the `lock` with its `reason`, if there is one. Then give the [commands](#commands), to run after ending this session.
 
 ## Commands
 

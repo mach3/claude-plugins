@@ -53,18 +53,18 @@ Returns the session to the directory it was in before it entered the worktree, w
 Removes the worktree the session is in, when it is directly under `.claude/worktrees/`, with Claude Code's `ExitWorktree` tool. The tool also works where the Bash sandbox keeps git from removing a worktree:
 
 1. Checks the worktree: it stops when there are uncommitted or untracked files (counted even when `status.showUntrackedFiles` is `no`), initialised submodules, the git directory a deinitialised submodule left behind, or a detached HEAD, or when it is the main worktree. It also stops when the branch `worktree-<name>`, which is deleted with the worktree, has commits that no other local branch and no remote-tracking branch has. The session stays where it is
-2. When the session entered the worktree with `/worktree:enter`, leaves it with `keep` and enters it again by name, because `ExitWorktree` does not remove a worktree entered by path
+2. When the session entered the worktree with `/worktree:enter`, leaves it with `keep` and enters it again by name, because `ExitWorktree` does not remove a worktree entered by path. This also takes over the lock that a session which has ended left on it
 3. Removes the worktree and `worktree-<name>`. It does not ask when there are no new commits: running the skill is the request. When there are, it shows which branch is kept and which is deleted, and asks; after you agree, it checks the worktree again before it removes anything
 4. Reports each branch that is left, such as the task branch you switched to, with the `git branch -d` command that deletes it. It never deletes one itself
 
-A worktree made with `git worktree add` directly under `.claude/worktrees/` is removed the same way. For a worktree anywhere else, for one with a stale lock, and for one entered by path by a session that was started in another linked worktree, it returns the session, removes nothing, and gives the commands that remove the worktree and its branches. For a lock that names another running process, it gives no commands. When the directory the session was started in no longer exists, or `ExitWorktree` leaves the session in the worktree, it gives the commands to run after the session ends.
+A worktree made with `git worktree add` directly under `.claude/worktrees/` is removed the same way. For a worktree anywhere else, for one with a lock you set yourself, and for one entered by path by a session that was started in another linked worktree, it returns the session, removes nothing, and gives the commands that remove the worktree and its branches. For a lock that names another running process, it gives no commands. When the session was started inside the worktree, when the directory it was started in no longer exists, or when `ExitWorktree` leaves the session in the worktree, it removes nothing and gives the commands to run after the session ends.
 
-When it stops after step 2, it returns the session and keeps the worktree, as `/worktree:leave` does.
+When it stops after it has left the worktree in step 2, the session ends up back where it started and the worktree is kept, as with `/worktree:leave`. When the session made the worktree or entered it by name, step 2 is skipped, and the session stays in the worktree when it stops, such as when you do not agree. A removal that fails partway returns the session in either case.
 
 Know before you run it:
 
 - Gitignored files in the worktree, such as a `.env` that `/worktree:setup` copied, are deleted with it, as Claude Code's own cleanup does.
-- Another session that entered the same worktree with `/worktree:enter` holds no lock, so the check does not notice it. `ExitWorktree` can refuse when it sees that session running; when it does not, that session loses its directory.
+- Another session that entered the same worktree with `/worktree:enter` holds no lock, so the check does not notice it. `ExitWorktree` does, and refuses to remove the worktree while that session is running.
 - A remote-tracking branch counts as having a commit even when the branch is gone from the remote. A squash-merged `worktree-<name>` without one counts as having commits of its own; delete that worktree yourself.
 
 ### Scripts
