@@ -1,6 +1,6 @@
 {
   "name": "spec-from-code",
-  "description": "Skills that recover specifications from existing code: map (list the features with their entry points and a suggested order) and clarify (write the specification of one feature, keep facts, guesses and unknowns apart, and record what people decide about it)",
+  "description": "Skills that recover specifications from existing code: map (list the features with their entry points and a suggested order), clarify (write the specification of one feature, keep facts, guesses and unknowns apart, and record what people decide about it) and sync (bring the specifications up to date with later code changes)",
   "author": {
     "name": "mach3"
   },
