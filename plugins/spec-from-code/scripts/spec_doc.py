@@ -13,7 +13,8 @@ usage:
   spec_doc.py prepare SCRATCHPAD (SLUG | map) [--dir DIR] [--sync]
       Create a run directory with a draft of the document, and print where the draft is, which
       commit it describes, and where to read the source at that commit. With --sync the draft
-      is at the newer commit, with the citations that only moved corrected.
+      is at the newer commit. Citations that only moved are corrected; those whose lines
+      changed name the lines in their place, and their items have to be read again.
   spec_doc.py check RUN
       Check the draft against the format in skills/clarify/format.md.
   spec_doc.py excerpts RUN [ID...]
@@ -33,6 +34,7 @@ external program is git, and it never changes the repository.
 """
 import argparse
 import datetime
+import functools
 import hashlib
 import json
 import os
@@ -72,7 +74,7 @@ COMMIT_REF = re.compile(r"`([0-9a-f]{7,64})`")
 SEARCHED = re.compile(r"`[^`]+`(?:, `[^`]+`)* in (`[^`]+`(?:, `[^`]+`)*)")
 QUESTION_START = "Sync question:"
 QUESTION = re.compile(QUESTION_START + r" (P-\d{3,}), (.+), from ([0-9a-f]{12})")
-HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 ENTRY = re.compile(r"(?:screen|api|batch|integration) \S.* (`[^`]+`)")
 
 SECTIONS = {
@@ -113,6 +115,7 @@ STATUSES = {"I": ("inferred", "confirmed", "rejected"),
 KINDS = ("state-ordering", "calculation", "data-permission", "coding-rule")
 NOT_CONTENT = ("Status", "Decision", "Target", "Reason", "Answer", "By", "On", "Stamp",
                "Withdrawn")
+REFERENCES = ("Based on", "Related", "Current code")
 NOT_STAMPED = ("Tool", "Current code", "Related", "Stamp", "Withdrawn")
 
 
@@ -207,12 +210,13 @@ def choose_commit(root, documents):
     base = branch and git_ok(root, "merge-base", "HEAD", "refs/remotes/origin/" + branch)
     if not base:
         return head
-    return head if source_changes(root, base, changed_paths(root, base, head), documents) else base
+    return head if source_changes(root, (base,), changed_paths(root, base, head), documents) else base
 
 
-def source_changes(root, commit, changed, documents):
+def source_changes(root, revisions, changed, documents):
     changed = set(changed) - documents
-    return sorted(changed.difference(documents_at(root, (commit, "HEAD", ""), changed)))
+    revisions = dict.fromkeys((*revisions, "HEAD", ""))
+    return sorted(changed.difference(documents_at(root, revisions, changed)))
 
 
 def documents_at(root, revisions, files):
@@ -226,7 +230,7 @@ def work_tree_changes(root, commit, documents):
     # Not git diff, which rewrites the index whatever GIT_OPTIONAL_LOCKS says.
     status = paths(git(root, "status", "--porcelain", "-z", "--no-renames", "-uall"))
     changed = [entry[3:] for entry in status] + changed_paths(root, commit, "HEAD")
-    return source_changes(root, commit, changed, documents)
+    return source_changes(root, (commit,), changed, documents)
 
 
 def not_compared(root):
@@ -291,8 +295,9 @@ class Tree:
 
     def has(self, path):
         if self._places is None:
-            self._places = set(self.modes)
-            for place in self.modes:
+            # Git lists what a symlink leads to under the real path only.
+            self._places = {p for p, mode in self.modes.items() if mode != "120000"}
+            for place in list(self._places):
                 while "/" in place:
                     place = posixpath.dirname(place)
                     if place in self._places:
@@ -344,6 +349,14 @@ class Item:
 
     def confirmed_property(self):
         return self.kind == "P" and self.get("Status") == "confirmed" and not self.withdrawn()
+
+    def sync_questions(self):
+        return [m for m in (QUESTION.fullmatch(line.strip()) for line in self.statement) if m]
+
+    def relied_on(self):
+        # What a person decided about a behavior does not change the behavior.
+        return [self.content(), self.withdrawn(), self.kind != "B" and self.decided(),
+                self.get("Answer"), self.get("Status")]
 
     def stamp_valid(self):
         return self.get("Stamp") == self.stamp()
@@ -489,15 +502,19 @@ def item_refs(item, name):
 
 
 def basis_of(item, items):
-    basis = item_refs(item, "Based on") + item_refs(item, "Current code")
-    unknowns = [items[ref] for ref in basis if ref in items and items[ref].kind == "U"]
-    return set(basis).union(*(item_refs(u, "Related") for u in unknowns if not u.withdrawn()))
+    basis = set()
+    waiting = [ref for name in REFERENCES for ref in item_refs(item, name)]
+    while waiting:
+        ref = waiting.pop()
+        if ref not in basis:
+            basis.add(ref)
+            if ref in items and items[ref].kind == "U" and not items[ref].withdrawn():
+                waiting += item_refs(items[ref], "Related")
+    return basis - {item.id}
 
 
 def basis_digest(item, items):
-    basis = [(ref, items[ref].content(), items[ref].withdrawn(), items[ref].decided(),
-              items[ref].get("Answer"))
-             for ref in sorted(basis_of(item, items)) if ref in items]
+    basis = [(ref, items[ref].relied_on()) for ref in sorted(basis_of(item, items)) if ref in items]
     return hashlib.sha256(json.dumps(basis).encode("utf-8")).hexdigest()
 
 
@@ -659,6 +676,18 @@ def set_commit(data, commit):
     return re.sub(rb"(?m)^commit:[^\r\n]*", b"commit: " + commit.encode(), data, count=1)
 
 
+def line_after(hunks, line, is_end):
+    shift = 0
+    for first, removed, new, added in hunks:
+        if removed and first <= line < first + removed:
+            # Without added lines, git names the line before the removed ones.
+            start = new if added else new + 1
+            return start + added - 1 if is_end else start
+        if first < line:
+            shift += added - removed
+    return line + shift
+
+
 class Changes:
     DIFF = ("diff", "-M100%", "--no-ext-diff", "--no-textconv")
 
@@ -681,7 +710,7 @@ class Changes:
                 self.modified.add(path)
         everything = (self.added | self.modified | self.deleted | set(self.renamed)
                       | set(self.renamed.values()))
-        self.paths = set(source_changes(root, before, everything, documents))
+        self.paths = set(source_changes(root, (before, self.after), everything, documents))
         self.added &= self.paths
         self.modified &= self.paths
         self._hunks, self._merges, self._commits = {}, None, {}
@@ -718,18 +747,16 @@ class Changes:
         now = self.renamed.get(path, path)
         if not self.new.is_file(now):
             return "gone", None
-        shift = 0
-        for first, removed, added in self._hunks.get(path, ()):
-            # Without removed lines, git names the line the new ones come after.
-            touched = (first <= end and first + removed > start) if removed else start <= first < end
-            if touched:
-                return "changed", None
-            if first < start:
-                shift += added - removed
-        place = (now, start + shift, end + shift)
-        if (self.new.problem(*place) or self.old.lines(path)[start - 1:end]
-                != self.new.lines(now)[place[1] - 1:place[2]]):
+        hunks = self._hunks.get(path, ())
+        place = (now, line_after(hunks, start, False), line_after(hunks, end, True))
+        if self.new.problem(*place):
             return "changed", None
+        # Without removed lines, git names the line the new ones come after.
+        touched = any((first <= end and first + removed > start) if removed else start <= first < end
+                      for first, removed, _, _ in hunks)
+        if touched or (self.old.lines(path)[start - 1:end]
+                       != self.new.lines(now)[place[1] - 1:place[2]]):
+            return "changed", place
         return ("unchanged", None) if place == (path, start, end) else ("moved", place)
 
     def covered(self, searched):
@@ -785,9 +812,8 @@ def citations_of(item):
 def questions_of(doc, commit):
     found = []
     for item in doc.items:
-        for line in item.statement if item.kind == "U" and not item.withdrawn() else ():
-            m = QUESTION.fullmatch(line.strip())
-            if m and m.group(3) == commit[:12]:
+        for m in item.sync_questions() if item.kind == "U" and not item.withdrawn() else ():
+            if m.group(3) == commit[:12]:
                 found.append({"id": item.id, "property": m.group(1), "result": m.group(2),
                               "answered": item.decided() and item.stamp_valid()})
     return found
@@ -822,7 +848,7 @@ class Comparison:
             state, place = self.changes.locate(*target)
             if state != "unchanged":
                 self.citations.append({"id": item.id, "citation": value, "state": state})
-            if state == "moved":
+            if place:
                 self.places[line] = place
             if state in ("changed", "gone"):
                 self._add(item.id, "citation")
@@ -831,12 +857,15 @@ class Comparison:
         if item.get("Searched") and self.changes.covered(item.get("Searched")):
             self._add(item.id, "searched")
 
+    def changed(self):
+        return {ident for ident, reasons in self.reasons.items() if "citation" in reasons}
+
     def _linked(self):
-        changed = {ident for ident, reasons in self.reasons.items() if "citation" in reasons}
+        changed = self.changed()
         asked = {question["property"] for question in self.questions}
         items = self.doc.by_id()
         for item in self.doc.live():
-            if changed.intersection(basis_of(item, items).union(item_refs(item, "Related"))):
+            if changed.intersection(basis_of(item, items)):
                 self._add(item.id, "linked")
             if item.id in asked:
                 self._add(item.id, "question")
@@ -844,23 +873,31 @@ class Comparison:
     def behind(self):
         return bool(self.reasons or self.places)
 
+    def commits(self):
+        if not self.changes:
+            return {}
+        # Git blames the oldest commit a shallow clone has for everything before it.
+        if is_shallow(self.changes.root):
+            return None
+        files = cited_paths(self.doc.live()) & self.changes.paths
+        return {path: self.changes.commits(path) for path in sorted(files)}
+
     def report(self, commits=True):
-        files = cited_paths(self.doc.live()) & self.changes.paths if self.changes and commits else ()
         return {"citations": self.citations,
                 "affected": [{"id": item.id, "reasons": self.reasons[item.id]}
                              for item in self.doc.items if item.id in self.reasons],
-                "commits": {path: self.changes.commits(path) for path in sorted(files)},
+                "commits": self.commits() if commits else {},
                 "questions": self.questions}
 
 
-def compare(root, doc, commit, target, documents, known):
+def compare(root, doc, commit, target, documents, changes_by_commit):
     if not has_commit(root, commit):
         return "unavailable", Comparison(doc, commit, None)
     if is_ancestor(root, target.commit, commit):
         return "current", None
-    if commit not in known:
-        known[commit] = Changes(root, commit, target, documents)
-    comparison = Comparison(doc, commit, known[commit])
+    if commit not in changes_by_commit:
+        changes_by_commit[commit] = Changes(root, commit, target, documents)
+    comparison = Comparison(doc, commit, changes_by_commit[commit])
     if comparison.behind():
         return "behind", comparison
     return "unaffected" if is_ancestor(root, commit, target.commit) else "detached", comparison
@@ -870,7 +907,7 @@ def status(commits):
     root = toplevel()
     own = own_documents(root, markdown_files(root))
     hidden, _ = hidden_documents(root, not_compared(root))
-    target, known = Tree(root, choose_commit(root, own)), {}
+    target, changes_by_commit = Tree(root, choose_commit(root, own)), {}
     entries, outdated, cited, added, modified = [], [], set(), set(), set()
     for rel, doc, error in read_documents(root, own, hidden):
         entry = {"path": rel}
@@ -879,7 +916,7 @@ def status(commits):
             if error or rel in hidden:
                 raise SpecError(error or not_checked_out(rel))
             commit = recorded_commit(doc, rel)
-            state, comparison = compare(root, doc, commit, target, own, known)
+            state, comparison = compare(root, doc, commit, target, own, changes_by_commit)
         except SpecError as e:
             entry["error"] = str(e)
             continue
@@ -913,15 +950,15 @@ def summary_of(entry):
     return "up to date"
 
 
-def relocate(data, doc, places):
+def relocate(data, doc, places, changed):
     lines = data.decode("utf-8").split("\n")
     for number, (path, start, end) in places.items():
         m = CITATION.search(lines[number - 1])
-        place = "`%s:%d%s`" % (path, start, "-%d" % end if m.group(3) else "")
+        place = "`%s:%d%s`" % (path, start, "-%d" % end if m.group(3) or end != start else "")
         lines[number - 1] = lines[number - 1].replace(m.group(0), place, 1)
     moved = Document("\n".join(lines))
     for before, item in zip(doc.items, moved.items):
-        if before.stamp_valid() and not item.stamp_valid():
+        if before.id not in changed and before.stamp_valid() and not item.stamp_valid():
             number = item.line_of("Stamp") - 1
             lines[number] = lines[number].replace(before.stamp(), item.stamp(), 1)
     return "\n".join(lines).encode("utf-8")
@@ -964,7 +1001,7 @@ def prepare(scratchpad, slug, given_dir, sync=False):
             state, comparison = compare(root, doc, old, Tree(root, commit), documents, {})
             if state == "current":
                 raise SpecError("%s already describes commit %s or a newer one" % (rel, commit[:12]))
-            draft = set_commit(relocate(original, doc, comparison.places), commit)
+            draft = set_commit(relocate(original, doc, comparison.places, comparison.changed()), commit)
             extra = dict({"from": old, "state": state}, **comparison.report())
 
     available = has_commit(root, commit)
@@ -1037,9 +1074,9 @@ class Run:
         self.doc = parse_bytes(self.draft, "the draft")
         self.original = self._optional(ORIGINAL)
         # A sync compares with its base, so that a citation it corrected is not a change.
-        before = self._optional(BASE) or self.original
-        self.before = parse_bytes(before, "the original") if before else None
         self.syncs = "from" in self.state
+        before = read_bytes(os.path.join(path, BASE)) if self.syncs else self.original
+        self.before = parse_bytes(before, "the original") if before else None
         self.reread = json.loads(self._optional(REREAD) or b"{}")
         self._tree = None
 
@@ -1222,10 +1259,12 @@ class Checker:
                 if ident not in self.before or item.whole() != self.before[ident].whole()
                 or self.run.reread.get(ident) == basis_digest(item, now)}
         affected = {entry["id"]: ", ".join(entry["reasons"]) for entry in self.state["affected"]}
-        moved_on = set(changed).union(ident for ident, old in self.before.items() if ident in now
-                                      and now[ident].withdrawn() and not old.withdrawn())
-        for item in self.doc.items:
-            if item.confirmed_property() and basis_of(item, now).intersection(moved_on):
+        moved_on = {ident for ident, item in now.items() if ident not in self.before
+                    or item.relied_on() != self.before[ident].relied_on()}
+        for item in self.doc.live():
+            settled = item.confirmed_property() or (
+                item.kind == "U" and item.decided() and not item.sync_questions())
+            if settled and basis_of(item, now).intersection(moved_on):
                 affected.setdefault(item.id, "rests on a changed item")
         for ident, reasons in affected.items():
             if ident in now and ident not in done and ident in self.run.reread:
@@ -1234,25 +1273,34 @@ class Checker:
             elif ident in now and ident not in done:
                 self.error(now[ident], "%s is affected (%s) but neither edited nor recorded with "
                                        "reread" % (ident, reasons))
-        before = self.run.before
+        for question in questions_of(self.doc, self.state["from"]):
+            if not question["answered"]:
+                self.error(now[question["id"]], "%s is an open question about %s, and nobody would "
+                           "act on its answer once the document has moved; withdraw it if it no "
+                           "longer matters" % (question["id"], question["property"]))
+        self._answers(now)
+        facts = {item.id for item in self.doc.live() if item.kind in "BI"}
+        return {"to_verify": sorted(facts.intersection({*changed, *self.run.reread, *affected}))}
+
+    def _answers(self, now):
         answers = [(q["property"], result_key(q["result"]))
-                   for q in questions_of(before, self.state["from"]) if q["answered"]]
+                   for q in questions_of(self.run.before, self.state["from"]) if q["answered"]]
         for ident, old in self.before.items():
             if ident in now and old.confirmed_property() and old.stamp_valid():
                 self._answered(old, now[ident], [r for p, r in answers if p == ident])
-        facts = {item.id for item in self.doc.live() if item.kind in "BI"}
-        return {"to_verify": sorted(facts.intersection({*changed, *self.run.reread, *affected}))}
 
     def _answered(self, old, item, answers):
         code = item.get("Current code") or ""
         if item.withdrawn():
             result = "withdrawn"
+        elif (item.title, item.text()) != (old.title, old.text()):
+            if not answers:
+                self.error(item, "%s is confirmed, and its title or statement changed without an "
+                                 "answered sync question" % item.id)
+            return
         elif is_worse(old.get("Current code") or "", code):
             result = code
         else:
-            if (item.title, item.text()) != (old.title, old.text()) and not answers:
-                self.error(item, "%s is confirmed, and its title or statement changed without an "
-                                 "answered sync question" % item.id)
             return
         if result_key(result) not in answers:
             self.error(item, "%s is confirmed and now %s; that needs an answer in the saved "
@@ -1300,7 +1348,7 @@ class Checker:
     def _references(self):
         known = self.doc.by_id()
         for item in self.doc.items:
-            for name in ("Based on", "Related", "Current code"):
+            for name in REFERENCES:
                 for ref in item_refs(item, name):
                     if ref not in known:
                         self.error(item, "%s: names %s, which does not exist" % (name, ref), name)
@@ -1429,6 +1477,7 @@ def citation_problem(run, problem, target):
     return run.tree.problem(*target)
 
 
+@functools.lru_cache(maxsize=None)
 def is_shallow(root):
     return git_ok(root, "rev-parse", "--is-shallow-repository") == "true"
 

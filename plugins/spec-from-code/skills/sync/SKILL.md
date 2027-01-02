@@ -32,7 +32,7 @@ With an argument, work on the document whose slug or title it names, and ask whe
 - `current`: it describes `target` or a newer commit.
 - `unaffected`: no change reaches what it cites.
 - `detached`: the same, but its commit is not in the history of `target`, for example after a squash merge.
-- `behind`: it has items in `affected`, each with its `reasons`, or citations that only moved. The reasons are `citation` (cited lines changed or are gone), `file` (the cited file changed elsewhere), `searched` (something changed where its `Searched:` looked), `linked` (it names an item whose citation changed) and `question` (a sync question about it is in the document). `citations` holds those that are not unchanged, and `commits` the commits that changed each cited file, with the merge that brought each one in.
+- `behind`: it has items in `affected`, each with its `reasons`, or citations that only moved. The reasons are `citation` (cited lines changed or are gone), `file` (the cited file changed elsewhere), `searched` (something changed where its `Searched:` looked), `linked` (it names an item whose citation changed, directly or through the `Related:` of one or more `U` items) and `question` (a sync question about it is in the document). `citations` holds those that are not unchanged, and `commits` the commits that changed each cited file, with the merge that brought each one in; it is null in a shallow clone, where git cannot tell which commit changed a file. Say that then, and name no commits.
 - `unavailable`: its commit is not in this clone. Run `git fetch origin <commit>` once, which asks the user for permission, and `status` again. When it is still unavailable, go on: `prepare` then marks every `B` and `I` item to be read again. Say so in the report.
 
 Skip a document with an `error`, and name it in the report.
@@ -69,7 +69,7 @@ Pass the session's scratchpad directory as an absolute path:
 python3 ${CLAUDE_PLUGIN_ROOT}/scripts/spec_doc.py prepare <scratchpad> <slug> --sync
 ```
 
-The draft is already at the newer commit, with the citations that only moved corrected and their decisions still valid. It prints `run`, `draft`, `commit` (the newer one), `source_root`, where to read the code at it, and `uncommitted` and `not_compared`, local files that are not in it; name those that belong to the feature in the report. `from` is the document's old commit, and `affected`, `citations` and `commits` are as in step 1.
+The draft is already at the newer commit, with the citations that only moved corrected and their decisions still valid. Where cited lines changed, the draft names the lines that took their place, as far as the diff shows them. The stamp of a decision on such an item no longer matches: step 5 says how to open that decision again. It prints `run`, `draft`, `commit` (the newer one), `source_root`, where to read the code at it, and `uncommitted` and `not_compared`, local files that are not in it; name those that belong to the feature in the report. `from` is the document's old commit, and `affected`, `citations` and `commits` are as in step 1.
 
 `questions` holds the questions an earlier sync left in this document, each with its `property`, its `result` and whether it is `answered`. When one is unanswered, first evaluate, in the code under `source_root`, each confirmed property in `affected` and each one with an unanswered question:
 
@@ -80,7 +80,7 @@ The draft is already at the newer commit, with the citations that only moved cor
 
 Read only under `source_root`. For each item in `affected`:
 
-- Correct what the code no longer shows, and set each `Evidence:` that `citations` calls `changed`, `gone` or `unknown` to the lines that show it now. When the behavior is gone, add `Withdrawn: <reason>`.
+- Correct what the code no longer shows, and set each `Evidence:` that `citations` calls `changed`, `gone` or `unknown` to the lines that show it now, also when the draft already names new ones. When the behavior is gone, add `Withdrawn: <reason>`.
 - When everything in it is still right, its citations included, leave it as it is and record that you read it:
 
   ```bash
@@ -95,7 +95,7 @@ Also:
 - Keep every ID. New items continue after the highest number, but use the IDs that an answered question gives to new behavior, for that behavior only.
 - Read the `none` lines of `coverage` against the changed files, and correct them.
 - Evaluate every property anew, and set its `Current code:`. Mark the code that breaks one with `Suspected bug:` on its `B` item. A confirmed property whose title, statement and `Based on:` stay as they are remains confirmed, also when its result got better; one that got worse goes to step 6.
-- When you correct an item after you evaluated a property that rests on it, evaluate that property again, and record it again when you had recorded it. `check` notices a recorded property, but not one you edited.
+- When you correct an item after you evaluated a property that rests on it, evaluate that property again, and record it again when you had recorded it. `check` notices a recorded property, but not one you edited. The same goes for an answer and the items it names.
 - Any other decision is no longer confirmed when its item changed, or when it is an answer or an intent and the behavior it was about changed, although its own text is the same. This does not apply to the answer to a sync question. Set `Stamp: pending` on a `Decision:` or `Answer:`, and keep its text. Set a `Status:` back to `inferred` or `candidate`, remove its `By:`, `On:` and `Stamp:`, and add a `U` item that quotes what it said, asks whether it stands, and names the item in `Related:`. Do the same with a confirmed property when its `Based on:` has to change and it did not get worse.
 
 ## 6. A confirmed property that needs an answer
@@ -131,7 +131,7 @@ When you changed something, run `check` and `finish` on this run. The document n
 ## 7. Act on an answer
 
 - **The code is wrong**: leave the property as it is, with its new `Current code:`. Draft an issue for the report: what the property says, what the code does with `path:line`, and the commits that changed it.
-- **The property should change**: put the statement the answer records into the property, and the title when it records one, with the answer's `By:` and `On:`, and evaluate its `Current code:` anew. Only this answer allows a new title or statement.
+- **The property should change**: put the statement the answer records into the property, and the title when it records one, with the answer's `By:` and `On:`, and evaluate its `Current code:` anew. Only this answer allows a new title or statement. When the new statement does not hold either, do not ask again: name it in the report, with an issue draft as above.
 - **The property should go**, recorded in a question whose result is `withdrawn`: add `Withdrawn: <reason>` to the property.
 
 For the first two, also bring `Based on:` up to date when the property rests on other items now, for example because one was withdrawn or a new operation can break it: the answer upholds the property for the new code, so use the answer's `By:` and `On:`.

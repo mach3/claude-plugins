@@ -212,6 +212,26 @@ class StatusTest(SyncCase):
         found = [bool(d["affected"]) for d in self.status()["documents"]]
         self.assertEqual(found, [True, True, False, False])
 
+    def test_a_search_behind_a_symlink_covers_every_file(self):
+        self.write("packages/shared/x.ts", "x\n")
+        os.symlink("../packages/shared", self.path("src/shared"))
+        self.commit()
+        self.document(searched("`retry` in `src/shared`"))
+        self.change(["retry\n"], "lib/c.ts")
+        self.assertEqual(self.reasons(), {"I-001": ["searched"]})
+
+    def test_a_document_the_branch_moved_is_not_a_changed_file(self):
+        self.document(searched("everywhere"))
+        self.saved(slug="login")
+        self.commit()
+        self.with_origin()
+        git(self.repo, "switch", "-q", "-c", "docs")
+        git(self.repo, "rm", "-q", "docs/specs/login.md")
+        self.commit()
+        found = self.status()
+        self.assertEqual(found["uncited"]["added"]["count"], 0)
+        self.assertEqual(found["documents"][0]["state"], "unaffected")
+
     def test_documents_are_never_changed_files(self):
         self.document(searched("everywhere"))
         self.saved(slug="map")
@@ -260,6 +280,33 @@ class StatusTest(SyncCase):
         self.assertIn("B-001", [a["id"] for a in login["affected"]])
         self.assertEqual(found["uncited"], {"added": {"paths": ["src/refund.ts"], "count": 1},
                                             "modified": {"paths": [], "count": 0}})
+
+    def test_a_nested_merge_names_the_pull_request(self):
+        self.document()
+        git(self.repo, "switch", "-q", "-c", "work")
+        git(self.repo, "switch", "-q", "-c", "inner")
+        inner = self.change(["new\n"] + LINES)
+        git(self.repo, "switch", "-q", "work")
+        git(self.repo, "merge", "-q", "--no-ff", "inner", "-m", "Merge branch 'inner' into work")
+        git(self.repo, "switch", "-q", "main")
+        git(self.repo, "merge", "-q", "--no-ff", "work", "-m", "Merge pull request #7 from x/work")
+        self.assertEqual([(c["sha"], c["merged_by"]) for c in self.entry()["commits"]["src/a.ts"]],
+                         [(inner, "Merge pull request #7 from x/work")])
+
+    def test_the_commits_of_a_renamed_or_deleted_file(self):
+        self.document()
+        git(self.repo, "mv", "src/a.ts", "src/b.ts")
+        renamed = self.commit("rename")
+        self.assertEqual([c["sha"] for c in self.entry()["commits"]["src/a.ts"]], [renamed])
+        os.remove(self.path("src/b.ts"))
+        self.commit("delete")
+        self.assertEqual([c["sha"] for c in self.entry()["commits"]["src/a.ts"]], [renamed])
+
+    def test_a_document_left_out_by_a_sparse_checkout_is_an_error(self):
+        self.document()
+        git(self.repo, "sparse-checkout", "set", "src")
+        self.assertIn("not checked out here", self.entry()["error"])
+        self.assertIn("cannot compare: ", self.summary())
 
     def test_files_no_document_cites(self):
         self.write("src/old.ts", "x\n")
@@ -336,6 +383,9 @@ class StatusTest(SyncCase):
         entry = self.call("status", cwd=clone)["documents"][0]
         self.assertEqual(entry["state"], "unavailable")
         self.assertNotIn("affected", entry)
+        git(clone, "fetch", "-q", "--depth", "1", "origin", entry["commit"])
+        entry = self.call("status", cwd=clone)["documents"][0]
+        self.assertEqual((entry["state"], entry["commits"]), ("behind", None))
 
     def test_a_document_newer_than_the_target_is_current(self):
         base = self.with_origin()
@@ -393,6 +443,39 @@ class SyncTest(SyncCase):
         self.assertEqual(self.check_errors(prepared),
                          ["the text changed after the decision was stamped"])
 
+    def test_a_changed_citation_follows_its_lines(self):
+        self.document()
+        cases = {
+            "edited below new lines": (["a\n", "b\n"] + LINES[:3] + ["other\n"] + LINES[4:],
+                                       ("3-5", "6", "7-8", "9")),
+            "edited right below new lines": (LINES[:3] + ["a\n", "b\n", "other\n"] + LINES[4:],
+                                             ("1-3", "4-6", "7-8", "9")),
+            "grown": (["line 1\n", "x\n", "y\n"] + LINES[1:], ("1-5", "6", "7-8", "9")),
+            "first line replaced by two": (["x\n", "y\n"] + LINES[1:], ("1-4", "5", "6-7", "8")),
+            "last line deleted": (LINES[:2] + LINES[3:], ("1-2", "3", "4-5", "6")),
+            "last line replaced by two": (LINES[:2] + ["x\n", "y\n"] + LINES[3:],
+                                          ("1-4", "5", "6-7", "8")),
+            "deleted whole": (LINES[:4] + LINES[6:], ("1-3", "4", "5-6", "5")),
+        }
+        for name, (lines, places) in cases.items():
+            with self.subTest(name=name):
+                self.change(lines)
+                text = read(self.sync()["draft"])
+                self.assertEqual(re.findall(r"- Evidence: `src/a.ts:(.+)`", text), list(places))
+
+    def test_a_decision_on_changed_code_is_open_again(self):
+        self.document(("- Suspected bug: charges twice", "- Decision: keep" + DECIDED),
+                      ("- Status: inferred", "- Status: confirmed" + DECIDED),
+                      stamp=("B-002", "I-001"))
+        self.change(["new\n"] + LINES[:3] + ["other\n"] + LINES[4:])
+        prepared = self.sync()
+        self.assertIn("- Evidence: `src/a.ts:5`\n", read(prepared["draft"]))
+        self.assertTrue(any("B-002 is affected" in e for e in self.check_errors(prepared)))
+        self.handle(prepared)
+        result = self.call("check", prepared["run"], code=1)
+        self.assertEqual([(e["id"], e["message"]) for e in result["errors"]],
+                         [("B-002", "the text changed after the decision was stamped")])
+
     def test_a_rename_alone_moves_the_document(self):
         self.document(("- Suspected bug: charges twice", "- Decision: keep" + DECIDED),
                       stamp=("B-002",))
@@ -420,7 +503,7 @@ class SyncTest(SyncCase):
                          ["B-001", "B-002", "I-001"])
 
     def test_a_confirmed_property_on_a_changed_item_is_read_again(self):
-        self.document(CONFIRMED, ("- Based on: B-002, U-001", "- Based on: U-001"),
+        self.document(CONFIRMED, HOLDS, ("- Based on: B-002, U-001", "- Based on: U-001"),
                       stamp=("P-001",))
         self.change(LINES + ["end\n"])
         prepared = self.sync()
@@ -449,9 +532,9 @@ class SyncTest(SyncCase):
         self.handle(prepared)
         self.assertEqual(self.check_errors(prepared), [])
         self.edit(prepared, ("Charges the card.", "Charges the card twice."))
-        self.assertIn("P-001 was recorded before something it rests on changed",
-                      self.check_errors(prepared)[0])
-        self.call("reread", prepared["run"], "P-001")
+        self.assertEqual([e.split(" something")[0] for e in self.check_errors(prepared)],
+                         ["U-001 was recorded before", "P-001 was recorded before"])
+        self.call("reread", prepared["run"], "P-001", "U-001")
         self.assertEqual(self.check_errors(prepared), [])
 
     def test_a_property_is_read_again_when_an_answer_it_rests_on_is_open_again(self):
@@ -477,6 +560,98 @@ class SyncTest(SyncCase):
         self.assertIn("P-001 is affected (rests on", self.check_errors(prepared)[0])
         self.change(LINES[:3] + ["other\n"] + LINES[4:])
         self.assertEqual(self.reasons()["P-001"], ["linked"])
+
+    def test_a_property_on_a_property_whose_result_changed_is_read_again(self):
+        second = ("## Coverage", "### P-002: No refund twice\n\nFollows from P-001.\n\n"
+                                 "- Based on: P-001\n- Kind: state-ordering\n- Tool: Quint\n"
+                                 "- Current code: holds\n- Status: confirmed" + DECIDED
+                                 + "\n\n## Coverage")
+        self.document(HOLDS, second, stamp=("P-002",))
+        self.change(LINES[:3] + ["other\n"] + LINES[4:])
+        prepared = self.sync()
+        self.handle(prepared)
+        self.assertEqual(self.check_errors(prepared), [])
+        text = read(prepared["draft"])
+        self.edit(prepared, HOLDS[::-1])
+        self.assertEqual([e[:17] for e in self.check_errors(prepared)], ["P-002 is affected"])
+        write(prepared["draft"], text)
+        self.call("reread", prepared["run"], "P-002")
+        self.edit(prepared, HOLDS[::-1])
+        self.assertEqual([e[:25] for e in self.check_errors(prepared)],
+                         ["P-002 was recorded before "[:25]])
+        self.call("reread", prepared["run"], "P-002")
+        self.assertEqual(self.check_errors(prepared), [])
+
+    def test_a_property_is_linked_through_several_unknowns(self):
+        self.document(CONFIRMED, HOLDS, ("- Based on: B-002, U-001", "- Based on: U-001"),
+                      ("- Related: B-002", "- Related: U-002"),
+                      ("## Properties", "### U-002: Second\n\nWhy?\n\n- Ask: Ann\n"
+                                        "- Related: B-002, U-001\n\n## Properties"),
+                      stamp=("P-001",))
+        self.change(LINES[:3] + ["other\n"] + LINES[4:])
+        self.assertEqual({i: r for i, r in self.reasons().items() if i[0] in "UP"},
+                         {"U-001": ["linked"], "U-002": ["linked"], "P-001": ["linked"]})
+
+    def test_a_property_on_an_intent_that_was_rejected_is_read_again(self):
+        self.document(CONFIRMED, HOLDS, ("- Based on: B-002, U-001", "- Based on: I-001"),
+                      ("- Status: inferred", "- Status: confirmed" + DECIDED),
+                      stamp=("P-001", "I-001"))
+        self.change(LINES + ["end\n"])
+        prepared = self.sync()
+        self.handle(prepared)
+        self.assertEqual(self.check_errors(prepared), [])
+        text = read(prepared["draft"])
+        write(prepared["draft"], re.sub(r"(`src/a.ts:7`\n- Status: )confirmed", r"\1rejected", text))
+        self.call("stamp", prepared["run"], "I-001")
+        self.assertEqual([e[:17] for e in self.check_errors(prepared)], ["P-001 is affected"])
+
+    def test_a_property_nobody_confirmed_is_not_asked_about_again(self):
+        self.document(HOLDS, ("- Based on: B-002, U-001", "- Based on: U-001"))
+        self.change(LINES + ["end\n"])
+        prepared = self.sync()
+        self.handle(prepared)
+        self.edit(prepared, ("Charges the card.", "Charges the card once."))
+        self.assertEqual(self.check_errors(prepared), [])
+
+    def test_an_answer_about_a_reworded_property_is_read_again(self):
+        self.start = self.document(
+            CONFIRMED, HOLDS, ("- Based on: B-002, U-001", "- Based on: B-002"),
+            ("- Related: B-002", "- Related: P-001\n- Answer: no" + DECIDED),
+            stamp=("P-001", "U-001"))
+        self.change(LINES + ["end\n"])
+        self.ask("violated by B-002", answer="the property should change")
+        prepared = self.sync()
+        self.handle(prepared)
+        self.assertEqual(self.check_errors(prepared), [])
+        self.edit(prepared, ("An order is charged at most once.", "An order is charged once."))
+        self.call("stamp", prepared["run"], "P-001")
+        self.assertEqual([e[:17] for e in self.check_errors(prepared)], ["U-001 is affected"])
+
+    def test_an_answer_about_a_rewritten_item_is_read_again(self):
+        self.document(("- Related: B-002", "- Related: B-002\n- Answer: no" + DECIDED),
+                      stamp=("U-001",))
+        self.change(LINES + ["end\n"])
+        prepared = self.sync()
+        self.assertNotIn("U-001", [a["id"] for a in prepared["affected"]])
+        self.handle(prepared)
+        self.assertEqual(self.check_errors(prepared), [])
+        self.edit(prepared, ("Holds `pending` or", "Is `pending` or"))
+        self.assertEqual(self.check_errors(prepared), [])
+        self.edit(prepared, ("Charges the card.", "Charges the card once."))
+        self.assertIn("U-001 is affected", self.check_errors(prepared)[0])
+        self.call("reread", prepared["run"], "U-001")
+        self.assertEqual(self.check_errors(prepared), [])
+        self.edit(prepared, ("Charges the card once.", "Charges the card twice."))
+        self.assertIn("U-001 was recorded before", self.check_errors(prepared)[0])
+
+    def test_an_item_that_is_not_affected_can_be_recorded(self):
+        self.write("src/b.ts", CODE)
+        self.commit()
+        self.document(("`src/a.ts:7`", "`src/b.ts:7`"))
+        self.change(["new\n"] + LINES)
+        prepared = self.sync()
+        self.assertNotIn("I-001", [a["id"] for a in prepared["affected"]])
+        self.assertEqual(self.call("reread", prepared["run"], "I-001"), {"reread": ["I-001"]})
 
     def test_reread_refuses(self):
         self.document()
@@ -540,6 +715,14 @@ class SyncTest(SyncCase):
         self.document(HOLDS)
         self.change(LINES[:3] + ["other\n"] + LINES[4:])
         self.assertEqual(self.check_errors(self.result("violated by B-002")), [])
+
+    def test_a_property_whose_stamp_was_invalid_only_has_that_error(self):
+        self.document(CONFIRMED, HOLDS, stamp=("P-001",))
+        path = self.path(DOCUMENT)
+        write(path, read(path).replace("An order is charged", "Any order is charged"))
+        self.change(LINES[:3] + ["other\n"] + LINES[4:])
+        self.assertEqual(self.check_errors(self.result("violated by B-002")),
+                         ["the text changed after the decision was stamped"])
 
     def test_a_worse_property_keeps_the_document_at_its_commit(self):
         prepared = self.worse()
@@ -613,6 +796,13 @@ class SyncTest(SyncCase):
                       errors(("P-001: Charged at most once", "P-001: Charged once"))[0])
         self.ask("violated by B-002", answer="the property should change")
         self.assertEqual(errors(reword), [])
+        for change in (reword, ("P-001: Charged at most once", "P-001: Charged once")):
+            prepared = self.result("holds")
+            self.edit(prepared, change)
+            self.call("stamp", prepared["run"], "P-001")
+            for result in ("unknown", "violated by B-001"):
+                self.set_result(prepared, result)
+                self.assertEqual(self.check_errors(prepared), [])
         self.assertIn("now withdrawn", errors(withdraw)[0])
         path = self.path(DOCUMENT)
         write(path, read(path).replace("P-001, violated by B-002, from", "P-001, withdrawn, from"))
@@ -620,6 +810,34 @@ class SyncTest(SyncCase):
         self.call("stamp", prepared["run"], "U-002")
         self.finish(prepared)
         self.assertEqual(errors(withdraw), [])
+
+    def test_which_questions_allow_another_statement(self):
+        self.worse(to="holds")
+        self.ask("violated by B-002", answer="the property should change")
+        path = self.path(DOCUMENT)
+        asked = read(path)
+        other = ("## Coverage", "### P-002: Other\n\nOther.\n\n- Based on: B-001\n- Kind: calculation\n"
+                                "- Tool: x\n- Current code: holds\n- Status: candidate\n\n## Coverage")
+        for name, change in (("about another property", lambda t: t.replace(
+                                "question: P-001", "question: P-002").replace(*other)),
+                             ("open", lambda t: re.sub(
+                                 r"- Answer: .*\n- By: .*\n- On: .*\n- Stamp: \w+\n", "", t))):
+            with self.subTest(name=name):
+                write(path, change(asked))
+                if name != "open":
+                    prepared = self.prepare()
+                    self.call("stamp", prepared["run"], "U-002")
+                    self.call("finish", prepared["run"])
+                prepared = self.result("holds")
+                self.edit(prepared, ("An order is charged at most once.", "An order is charged once."))
+                self.call("stamp", prepared["run"], "P-001")
+                self.assertTrue(any("title or statement changed" in e
+                                    for e in self.check_errors(prepared)))
+
+    def test_an_open_question_about_another_commit_does_not_hold_the_document(self):
+        self.worse(to="holds")
+        self.ask("violated by B-002", answer=None, stamp=False, commit="f" * 40)
+        self.assertEqual(self.check_errors(self.result("holds")), [])
 
     def test_a_property_that_only_needs_another_basis_goes_back_to_unconfirmed(self):
         prepared = self.worse(to="holds")
@@ -651,7 +869,14 @@ class SyncTest(SyncCase):
                 self.assertEqual(prepared["questions"], [
                     {"id": "U-002", "property": "P-001", "result": "violated by B-002",
                      "answered": bool(answer)}])
-                self.assertIn("P-001 is affected (question)", self.check_errors(prepared)[0])
+                self.assertIn("P-001 is affected (question)", self.check_errors(prepared)[-1])
+                if not answer:
+                    self.handle(prepared)
+                    self.assertEqual([e[:25] for e in self.check_errors(prepared)],
+                                     ["U-002 is an open question"])
+                    self.edit(prepared, ("- Ask: Ann\n", "- Ask: Ann\n- Withdrawn: fixed\n"))
+                    self.assertEqual(self.check_errors(prepared), [])
+                    continue
                 text = read(prepared["draft"])
                 self.edit(prepared, ("- Tool: Quint", "- Tool: TLA+"))
                 self.assertEqual(self.check_errors(prepared), [])
@@ -727,7 +952,8 @@ class SyncTest(SyncCase):
         self.assertEqual(self.check_errors(self.prepare()), [])
 
     def test_without_the_old_commit_everything_is_read_again(self):
-        self.squash(("- Status: inferred", "- Status: inferred\n- Withdrawn: settled"))
+        self.squash(("## Unknowns", "### I-002: Settled\n\nAn old guess.\n\n- Evidence: `src/a.ts:8`\n"
+                                    "- Status: inferred\n- Withdrawn: settled\n\n## Unknowns"))
         clone = os.path.join(self.tmp, "clone")
         git(self.tmp, "clone", "-q", "--single-branch",
             "file://" + os.path.join(self.tmp, "origin.git"), clone)
@@ -735,7 +961,7 @@ class SyncTest(SyncCase):
         prepared = self.sync(cwd=clone)
         self.assertEqual((prepared["state"], prepared["commit_available"]), ("unavailable", True))
         self.assertEqual({a["id"]: a["reasons"] for a in prepared["affected"]},
-                         {"B-001": ["citation"], "B-002": ["citation"],
+                         {"B-001": ["citation"], "B-002": ["citation"], "I-001": ["citation"],
                           "U-001": ["linked"], "P-001": ["linked"]})
         self.assertEqual({c["state"] for c in prepared["citations"]}, {"unknown"})
         self.assertIn("- Evidence: `src/a.ts:1-3`\n", read(prepared["draft"]))
