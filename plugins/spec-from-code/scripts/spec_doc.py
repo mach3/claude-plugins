@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Find, check, stamp and install the documents of /spec-from-code:map and clarify.
+"""Find, compare, check, stamp and install the documents of /spec-from-code:map, clarify and sync.
 
 usage:
   spec_doc.py find
       Print the directories that hold this plugin's documents, the documents, and the map's
       features. Without any, "candidates" lists other directories named spec or specs that
       hold Markdown.
-  spec_doc.py prepare SCRATCHPAD (SLUG | map) [--dir DIR]
+  spec_doc.py status [--summary]
+      Compare the commit each feature document describes with the one a new document would, and
+      print which citations and items the changes affect. --summary prints one line for each
+      document instead. Documents that are behind do not change the exit code.
+  spec_doc.py prepare SCRATCHPAD (SLUG | map) [--dir DIR] [--sync]
       Create a run directory with a draft of the document, and print where the draft is, which
-      commit it describes, and where to read the source at that commit.
+      commit it describes, and where to read the source at that commit. With --sync the draft
+      is at the newer commit, with the citations that only moved corrected.
   spec_doc.py check RUN
       Check the draft against the format in skills/clarify/format.md.
   spec_doc.py excerpts RUN [ID...]
       Print the code the items cite, at the document's commit, and save it as RUN/excerpts.txt.
   spec_doc.py stamp RUN ID...
       Stamp the decisions of these items in the draft.
+  spec_doc.py reread RUN ID...
+      Record that these items were read again in a sync and are still right.
   spec_doc.py finish RUN
       Check the draft again and replace the document with it.
 
@@ -40,6 +47,7 @@ DEFAULT_DIR = "docs/specs"
 FORMAT = "1"
 MARK = "spec-from-code"
 STATE, DRAFT, ORIGINAL, EXCERPTS = "state.json", "draft.md", "original.md", "excerpts.txt"
+BASE, REREAD = "base.md", "reread.json"
 # ls-remote can hang on an unresponsive origin.
 LS_REMOTE_TIMEOUT_SECONDS = 20
 HEAD_BYTES = 2048
@@ -61,6 +69,10 @@ FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 STEP = re.compile(r"\s+\d+[.)] \S")
 CITATION = re.compile(r"`([^`]+):(\d+)(?:-(\d+))?`")
 COMMIT_REF = re.compile(r"`([0-9a-f]{7,64})`")
+SEARCHED = re.compile(r"`[^`]+`(?:, `[^`]+`)* in (`[^`]+`(?:, `[^`]+`)*)")
+QUESTION_START = "Sync question:"
+QUESTION = re.compile(QUESTION_START + r" (P-\d{3,}), (.+), from ([0-9a-f]{12})")
+HUNK = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 ENTRY = re.compile(r"(?:screen|api|batch|integration) \S.* (`[^`]+`)")
 
 SECTIONS = {
@@ -167,6 +179,10 @@ def has_commit(root, commit):
     return git_ok(root, "cat-file", "-e", commit + "^{commit}") is not None
 
 
+def is_ancestor(root, commit, other):
+    return run_git(root, "merge-base", "--is-ancestor", commit, other).returncode == 0
+
+
 def default_branch(root):
     try:
         out = git_ok(root, "ls-remote", "--symref", "origin", "HEAD",
@@ -236,7 +252,7 @@ def export_tree(root, commit, run):
 class Tree:
     def __init__(self, root, commit):
         self.root, self.commit = root, commit
-        self.modes, self.objects, self.blobs = {}, {}, {}
+        self.modes, self.objects, self.blobs, self._places = {}, {}, {}, None
         for entry in paths(git(root, "ls-tree", "-r", "-z", commit)):
             meta, _, path = entry.partition("\t")
             self.modes[path], _, self.objects[path] = meta.split()
@@ -257,8 +273,7 @@ class Tree:
         return None
 
     def load(self, wanted):
-        files = [p for p in wanted if self.modes.get(p, "").startswith("100")
-                 and p not in self.blobs]
+        files = [p for p in wanted if self.is_file(p) and p not in self.blobs]
         for path, blob in zip(files, read_blobs(self.root, [self.objects[p] for p in files])):
             if blob is None:
                 raise SpecError("git cannot read %s at commit %s" % (path, self.commit[:12]))
@@ -271,6 +286,20 @@ class Tree:
             self.load([path])
         return self.blobs[path]
 
+    def is_file(self, path):
+        return self.modes.get(path, "").startswith("100")
+
+    def has(self, path):
+        if self._places is None:
+            self._places = set(self.modes)
+            for place in self.modes:
+                while "/" in place:
+                    place = posixpath.dirname(place)
+                    if place in self._places:
+                        break
+                    self._places.add(place)
+        return path in self._places
+
 
 def decode(data):
     # EUC-JP before CP932: CP932 reads EUC-JP katakana as other characters without an error.
@@ -280,6 +309,10 @@ def decode(data):
         except UnicodeDecodeError:
             continue
     return data.decode("utf-8", "replace")
+
+
+def trim(lines):
+    return "\n".join(line.strip() for line in lines).strip()
 
 
 class Item:
@@ -309,9 +342,16 @@ class Item:
     def withdrawn(self):
         return self.get("Withdrawn") is not None
 
+    def confirmed_property(self):
+        return self.kind == "P" and self.get("Status") == "confirmed" and not self.withdrawn()
+
+    def stamp_valid(self):
+        return self.get("Stamp") == self.stamp()
+
+    def text(self):
+        return trim(self.statement)
+
     def _digest(self, skip):
-        def trim(lines):
-            return "\n".join(line.strip() for line in lines).strip()
         fields = sorted(((n, v.strip()) for n, v, _ in self.fields if n not in skip),
                         key=lambda field: field[0])
         text = json.dumps([self.title.strip(), trim(self.statement), fields, trim(self.steps)],
@@ -323,6 +363,9 @@ class Item:
 
     def stamp(self):
         return self._digest(NOT_STAMPED)[:12]
+
+    def whole(self):
+        return self._digest(())
 
 
 class Document:
@@ -417,6 +460,9 @@ class Document:
         elif section not in ("scope", "?"):
             self.problem(number, "text outside an item in section %s" % section)
 
+    def live(self):
+        return [item for item in self.items if not item.withdrawn()]
+
     def by_id(self):
         return {item.id: item for item in self.items}
 
@@ -433,16 +479,31 @@ def ids_in(value):
     return parts if all(ID.fullmatch(part) for part in parts) else None
 
 
+def violators(result):
+    return ids_in(result.removeprefix("violated by ")) if result.startswith("violated by ") else None
+
+
 def item_refs(item, name):
     value = item.get(name) or ""
-    if name == "Current code":
-        value = value[len("violated by "):] if value.startswith("violated by ") else ""
-    return ids_in(value) or []
+    return (violators(value) if name == "Current code" else ids_in(value)) or []
 
 
-def cited_paths(doc):
+def basis_of(item, items):
+    basis = item_refs(item, "Based on") + item_refs(item, "Current code")
+    unknowns = [items[ref] for ref in basis if ref in items and items[ref].kind == "U"]
+    return set(basis).union(*(item_refs(u, "Related") for u in unknowns if not u.withdrawn()))
+
+
+def basis_digest(item, items):
+    basis = [(ref, items[ref].content(), items[ref].withdrawn(), items[ref].decided(),
+              items[ref].get("Answer"))
+             for ref in sorted(basis_of(item, items)) if ref in items]
+    return hashlib.sha256(json.dumps(basis).encode("utf-8")).hexdigest()
+
+
+def cited_paths(items):
     found = set()
-    for item in doc.items:
+    for item in items:
         for value, _ in item.all("Evidence") + item.all("Entry"):
             m = CITATION.search(value)
             if m:
@@ -490,16 +551,22 @@ def not_checked_out(rel):
             "checkout: `git sparse-checkout add %s`)" % (rel, posixpath.dirname(rel) or "."))
 
 
+def read_documents(root, own, hidden):
+    for rel in sorted(own.union(hidden)):
+        try:
+            yield rel, parse_bytes(hidden.get(rel) or read_bytes(os.path.join(root, rel)), rel), None
+        except SpecError as e:
+            yield rel, None, str(e)
+
+
 def find():
     root = toplevel()
     files = markdown_files(root)
     documents, features = [], []
     hidden, not_downloaded = hidden_documents(root, not_compared(root))
-    for rel in sorted(own_documents(root, files).union(hidden)):
-        try:
-            doc = parse_bytes(hidden.get(rel) or read_bytes(os.path.join(root, rel)), rel)
-        except SpecError as e:
-            documents.append({"path": rel, "error": str(e)})
+    for rel, doc, error in read_documents(root, own_documents(root, files), hidden):
+        if error:
+            documents.append({"path": rel, "error": error})
             continue
         kind = doc.meta.get(MARK)
         documents.append({"path": rel, "kind": kind, "slug": doc.meta.get("feature"),
@@ -578,7 +645,289 @@ def refuse_second_document(root, rel, slug, documents, hidden):
                          "`feature:` to the file's name%s" % (other, slug, rel, hint))
 
 
-def prepare(scratchpad, slug, given_dir):
+def recorded_commit(doc, rel):
+    if doc.meta.get("format") != FORMAT:
+        raise SpecError("%s has format %s; this version of the plugin reads format %s"
+                        % (rel, doc.meta.get("format"), FORMAT))
+    commit = doc.meta.get("commit", "")
+    if not SHA.fullmatch(commit):
+        raise SpecError("%s has no full commit SHA in its frontmatter" % rel)
+    return commit
+
+
+def set_commit(data, commit):
+    return re.sub(rb"(?m)^commit:[^\r\n]*", b"commit: " + commit.encode(), data, count=1)
+
+
+class Changes:
+    DIFF = ("diff", "-M100%", "--no-ext-diff", "--no-textconv")
+
+    def __init__(self, root, before, after, documents):
+        self.root, self.before, self.after = root, before, after.commit
+        self.old, self.new = Tree(root, before), after
+        self.added, self.modified, self.deleted, self.renamed = set(), set(), set(), {}
+        fields = iter(paths(git(root, *self.DIFF, "--name-status", "-z", before, self.after,
+                                "--")))
+        for status in fields:
+            path = next(fields)
+            if status.startswith("R"):
+                self.renamed[path] = next(fields)
+            elif status == "A":
+                self.added.add(path)
+            elif status == "D":
+                self.deleted.add(path)
+            elif not (self.old.is_file(path) and self.new.is_file(path)
+                      and self.old.objects[path] == self.new.objects[path]):
+                self.modified.add(path)
+        everything = (self.added | self.modified | self.deleted | set(self.renamed)
+                      | set(self.renamed.values()))
+        self.paths = set(source_changes(root, before, everything, documents))
+        self.added &= self.paths
+        self.modified &= self.paths
+        self._hunks, self._merges, self._commits = {}, None, {}
+
+    def _load_hunks(self, wanted):
+        files = sorted(p for p in wanted & self.modified
+                       if p not in self._hunks and self.old.is_file(p) and self.new.is_file(p))
+        if not files:
+            return
+        env = dict(GIT_ENV, GIT_LITERAL_PATHSPECS="1")
+        args = (self.before, self.after, "--", *files)
+        names = paths(git(self.root, *self.DIFF, "--name-only", "-z", *args, env=env))
+        patch = git(self.root, *self.DIFF, "-U0", "--inter-hunk-context=0", "--text", "--no-color",
+                    *args, env=env)
+        hunks = []
+        for line in patch.split(b"\n"):
+            # Every line of a file's content starts with +, - or a backslash here.
+            if line.startswith(b"diff --git "):
+                hunks.append([])
+            m = HUNK.match(line)
+            if m:
+                hunks[-1].append(tuple(1 if n is None else int(n) for n in m.groups()))
+        self._hunks.update(zip(names, hunks))
+
+    def load(self, doc):
+        cited = cited_paths(doc.items)
+        self.old.load(cited)
+        self.new.load({self.renamed.get(p, p) for p in cited})
+        self._load_hunks(cited)
+
+    def locate(self, path, start, end):
+        if self.old.problem(path, start, end):
+            return "changed", None
+        now = self.renamed.get(path, path)
+        if not self.new.is_file(now):
+            return "gone", None
+        shift = 0
+        for first, removed, added in self._hunks.get(path, ()):
+            # Without removed lines, git names the line the new ones come after.
+            touched = (first <= end and first + removed > start) if removed else start <= first < end
+            if touched:
+                return "changed", None
+            if first < start:
+                shift += added - removed
+        place = (now, start + shift, end + shift)
+        if (self.new.problem(*place) or self.old.lines(path)[start - 1:end]
+                != self.new.lines(now)[place[1] - 1:place[2]]):
+            return "changed", None
+        return ("unchanged", None) if place == (path, start, end) else ("moved", place)
+
+    def covered(self, searched):
+        m = SEARCHED.fullmatch(searched)
+        if not m:
+            return bool(self.paths)
+        places = [p.removeprefix("./").rstrip("/") or "." for p in re.findall(r"`([^`]+)`", m.group(1))]
+        known = all(p == "." or self.old.has(p) or self.new.has(p) for p in places)
+        return any(not known or p == "." or changed == p or changed.startswith(p + "/")
+                   for p in places for changed in self.paths)
+
+    def _log(self, *names):
+        log = git(self.root, "log", "-z", "--no-show-signature", "--format=%H%x1f%P%x1f%s",
+                  "%s..%s" % (self.before, self.after), "--", *names,
+                  env=dict(GIT_ENV, GIT_LITERAL_PATHSPECS="1"))
+        return [e.decode("utf-8", "replace").split("\x1f", 2) for e in log.split(b"\0") if e]
+
+    def _merge_subjects(self):
+        graph = {sha: (parents.split(), subject) for sha, parents, subject in self._log()}
+        line, sha = [], self.after
+        while sha in graph:
+            line.append(sha)
+            sha = next(iter(graph[sha][0]), None)
+        found = dict.fromkeys(line)
+        for merge in reversed(line):
+            waiting = graph[merge][0][1:]
+            while waiting:
+                sha = waiting.pop()
+                if sha in graph and sha not in found:
+                    found[sha] = graph[merge][1]
+                    waiting += graph[sha][0]
+        return found
+
+    def commits(self, path):
+        if self._merges is None:
+            self._merges = self._merge_subjects()
+        if path not in self._commits:
+            names = [path] + ([self.renamed[path]] if path in self.renamed else [])
+            self._commits[path] = [
+                {"sha": sha, "subject": subject, "merged_by": self._merges.get(sha)}
+                for sha, _, subject in self._log(*names)]
+        return self._commits[path]
+
+
+def citations_of(item):
+    for name in REPEATABLE:
+        for value, line in item.all(name):
+            problem, target = parse_citation(item, name, value)
+            if not problem:
+                yield value, line, target
+
+
+def questions_of(doc, commit):
+    found = []
+    for item in doc.items:
+        for line in item.statement if item.kind == "U" and not item.withdrawn() else ():
+            m = QUESTION.fullmatch(line.strip())
+            if m and m.group(3) == commit[:12]:
+                found.append({"id": item.id, "property": m.group(1), "result": m.group(2),
+                              "answered": item.decided() and item.stamp_valid()})
+    return found
+
+
+class Comparison:
+    def __init__(self, doc, commit, changes):
+        self.doc, self.changes = doc, changes
+        self.questions = questions_of(doc, commit)
+        self.citations, self.places, self.reasons = [], {}, {}
+        if changes:
+            changes.load(doc)
+        for item in doc.live():
+            self._item(item)
+        self._linked()
+
+    def _add(self, ident, reason):
+        reasons = self.reasons.setdefault(ident, [])
+        if reason not in reasons:
+            reasons.append(reason)
+
+    def _item(self, item):
+        if not self.changes:
+            self.citations += [{"id": item.id, "citation": value, "state": "unknown"}
+                               for value, _, _ in citations_of(item)]
+            if item.kind in "BI":
+                self._add(item.id, "citation")
+            return
+        for value, line, target in citations_of(item):
+            if isinstance(target, str):
+                continue
+            state, place = self.changes.locate(*target)
+            if state != "unchanged":
+                self.citations.append({"id": item.id, "citation": value, "state": state})
+            if state == "moved":
+                self.places[line] = place
+            if state in ("changed", "gone"):
+                self._add(item.id, "citation")
+            elif target[0] in self.changes.modified:
+                self._add(item.id, "file")
+        if item.get("Searched") and self.changes.covered(item.get("Searched")):
+            self._add(item.id, "searched")
+
+    def _linked(self):
+        changed = {ident for ident, reasons in self.reasons.items() if "citation" in reasons}
+        asked = {question["property"] for question in self.questions}
+        items = self.doc.by_id()
+        for item in self.doc.live():
+            if changed.intersection(basis_of(item, items).union(item_refs(item, "Related"))):
+                self._add(item.id, "linked")
+            if item.id in asked:
+                self._add(item.id, "question")
+
+    def behind(self):
+        return bool(self.reasons or self.places)
+
+    def report(self, commits=True):
+        files = cited_paths(self.doc.live()) & self.changes.paths if self.changes and commits else ()
+        return {"citations": self.citations,
+                "affected": [{"id": item.id, "reasons": self.reasons[item.id]}
+                             for item in self.doc.items if item.id in self.reasons],
+                "commits": {path: self.changes.commits(path) for path in sorted(files)},
+                "questions": self.questions}
+
+
+def compare(root, doc, commit, target, documents, known):
+    if not has_commit(root, commit):
+        return "unavailable", Comparison(doc, commit, None)
+    if is_ancestor(root, target.commit, commit):
+        return "current", None
+    if commit not in known:
+        known[commit] = Changes(root, commit, target, documents)
+    comparison = Comparison(doc, commit, known[commit])
+    if comparison.behind():
+        return "behind", comparison
+    return "unaffected" if is_ancestor(root, commit, target.commit) else "detached", comparison
+
+
+def status(commits):
+    root = toplevel()
+    own = own_documents(root, markdown_files(root))
+    hidden, _ = hidden_documents(root, not_compared(root))
+    target, known = Tree(root, choose_commit(root, own)), {}
+    entries, outdated, cited, added, modified = [], [], set(), set(), set()
+    for rel, doc, error in read_documents(root, own, hidden):
+        entry = {"path": rel}
+        entries.append(entry)
+        try:
+            if error or rel in hidden:
+                raise SpecError(error or not_checked_out(rel))
+            commit = recorded_commit(doc, rel)
+            state, comparison = compare(root, doc, commit, target, own, known)
+        except SpecError as e:
+            entry["error"] = str(e)
+            continue
+        if doc.meta.get(MARK) == "map":
+            entries.pop()
+            if comparison and comparison.citations:
+                outdated.append(rel)
+            continue
+        cited |= cited_paths(doc.live())
+        entry.update(slug=doc.meta.get("feature"), commit=commit, state=state)
+        if state == "unavailable":
+            entry["reason"] = "commit %s is not in this clone%s" % (commit[:12], (
+                ", which is shallow; fetch the full history") if is_shallow(root) else "")
+        elif comparison:
+            added |= comparison.changes.added
+            modified |= comparison.changes.modified
+            entry.update(comparison.report(commits))
+    return {"target": target.commit, "documents": entries, "map_outdated": outdated,
+            "uncited": {name: {"paths": sorted(found)[:LISTED], "count": len(found)} for name, found in
+                        (("added", added - cited), ("modified", modified - added - cited))}}
+
+
+def summary_of(entry):
+    if "state" not in entry or entry["state"] == "unavailable":
+        return "cannot compare: " + (entry.get("error") or entry["reason"])
+    if entry["state"] == "behind":
+        changed = sum("citation" in item["reasons"] for item in entry["affected"])
+        return "%d changed, %d to read again" % (changed, len(entry["affected"]) - changed)
+    if entry["state"] == "detached":
+        return "up to date, but commit %s is not in the history" % entry["commit"][:12]
+    return "up to date"
+
+
+def relocate(data, doc, places):
+    lines = data.decode("utf-8").split("\n")
+    for number, (path, start, end) in places.items():
+        m = CITATION.search(lines[number - 1])
+        place = "`%s:%d%s`" % (path, start, "-%d" % end if m.group(3) else "")
+        lines[number - 1] = lines[number - 1].replace(m.group(0), place, 1)
+    moved = Document("\n".join(lines))
+    for before, item in zip(doc.items, moved.items):
+        if before.stamp_valid() and not item.stamp_valid():
+            number = item.line_of("Stamp") - 1
+            lines[number] = lines[number].replace(before.stamp(), item.stamp(), 1)
+    return "\n".join(lines).encode("utf-8")
+
+
+def prepare(scratchpad, slug, given_dir, sync=False):
     root = toplevel()
     if not SLUG.fullmatch(slug) or (slug in RESERVED and slug != "map"):
         raise SpecError("%r is not a usable slug; use lowercase words joined by hyphens, other "
@@ -586,6 +935,8 @@ def prepare(scratchpad, slug, given_dir):
     if not os.path.isdir(scratchpad):
         raise SpecError("%s is not a directory" % scratchpad)
     kind = "map" if slug == "map" else "feature"
+    if sync and kind == "map":
+        raise SpecError("the map is not synced; run /spec-from-code:map again")
     documents = own_documents(root, markdown_files(root))
     unseen = not_compared(root)
     hidden, _ = hidden_documents(root, unseen)
@@ -595,22 +946,26 @@ def prepare(scratchpad, slug, given_dir):
     refuse_second_document(root, rel, slug, documents, hidden)
     documents.add(rel)
 
+    extra = {}
     if original is None:
+        if sync:
+            raise SpecError("there is no document %s to sync" % rel)
         commit = choose_commit(root, documents)
         draft, cited = skeleton(slug, commit), set()
     else:
         doc = parse_bytes(original, rel)
-        if doc.meta.get("format") != FORMAT:
-            raise SpecError("%s has format %s; this version of the plugin reads format %s"
-                            % (rel, doc.meta.get("format"), FORMAT))
-        commit = doc.meta.get("commit", "")
-        if not SHA.fullmatch(commit):
-            raise SpecError("%s has no full commit SHA in its frontmatter" % rel)
-        draft, cited = original, cited_paths(doc)
+        commit = recorded_commit(doc, rel)
+        draft, cited = original, cited_paths(doc.items)
         if kind == "map":
             commit = choose_commit(root, documents)
-            draft = re.sub(rb"(?m)^commit:[^\r\n]*", b"commit: " + commit.encode(), original,
-                           count=1)
+            draft = set_commit(original, commit)
+        elif sync:
+            old, commit = commit, choose_commit(root, documents)
+            state, comparison = compare(root, doc, old, Tree(root, commit), documents, {})
+            if state == "current":
+                raise SpecError("%s already describes commit %s or a newer one" % (rel, commit[:12]))
+            draft = set_commit(relocate(original, doc, comparison.places), commit)
+            extra = dict({"from": old, "state": state}, **comparison.report())
 
     available = has_commit(root, commit)
     uncommitted = work_tree_changes(root, "HEAD", documents)
@@ -625,11 +980,13 @@ def prepare(scratchpad, slug, given_dir):
         changed = sorted(cited & set(changed_paths(root, commit, "HEAD")))
     if original is not None:
         write_bytes(os.path.join(run, ORIGINAL), original)
+    if sync:
+        write_bytes(os.path.join(run, BASE), draft)
     write_bytes(os.path.join(run, DRAFT), draft)
     state = {"root": root, "document": rel, "slug": slug, "kind": kind, "commit": commit,
              "commit_available": available, "source_root": source, "changed_since": changed,
              "uncommitted": uncommitted[:LISTED], "uncommitted_count": len(uncommitted),
-             "not_compared": present[:LISTED], "not_compared_count": len(present)}
+             "not_compared": present[:LISTED], "not_compared_count": len(present), **extra}
     write_bytes(os.path.join(run, STATE), json.dumps(state).encode("utf-8"))
     return dict({"run": run, "draft": os.path.join(run, DRAFT), "new": original is None}, **state)
 
@@ -678,16 +1035,29 @@ class Run:
         self.draft_path = os.path.join(path, DRAFT)
         self.draft = read_bytes(self.draft_path)
         self.doc = parse_bytes(self.draft, "the draft")
-        original = os.path.join(path, ORIGINAL)
-        self.original = read_bytes(original) if os.path.exists(original) else None
-        self.before = parse_bytes(self.original, "the original") if self.original else None
+        self.original = self._optional(ORIGINAL)
+        # A sync compares with its base, so that a citation it corrected is not a change.
+        before = self._optional(BASE) or self.original
+        self.before = parse_bytes(before, "the original") if before else None
+        self.syncs = "from" in self.state
+        self.reread = json.loads(self._optional(REREAD) or b"{}")
         self._tree = None
+
+    def require(self, idents):
+        known = self.doc.by_id()
+        for ident in idents:
+            if ident not in known:
+                raise SpecError("%s is not in the draft" % ident)
+
+    def _optional(self, name):
+        path = os.path.join(self.path, name)
+        return read_bytes(path) if os.path.exists(path) else None
 
     @property
     def tree(self):
         if self._tree is None:
             self._tree = Tree(self.root, self.state["commit"])
-            self._tree.load(cited_paths(self.doc))
+            self._tree.load(cited_paths(self.doc.items))
         return self._tree
 
     def committed(self):
@@ -729,18 +1099,20 @@ class Checker:
             else:
                 self._values(item)
                 self._decision(item)
+                self._question(item)
             self._citations(item)
         self._references()
         self._coverage(seen)
         self._kept(seen)
         changed = self._changed()
         now = self.doc.by_id()
+        verify = self._sync(now, changed) if self.run.syncs else {}
         lost = [ident for ident, item in self.before.items() if item.kind != "F"
                 and item.decided() and item.get("Stamp")
                 and not (ident in now and now[ident].decided())]
         self.errors.sort(key=lambda e: e["line"])
         return {"errors": self.errors, "unchecked": self.unchecked, "changed_items": changed,
-                "stamped": self._stamped(), "lost_decisions": lost, "open": self._open()}
+                "stamped": self._stamped(), "lost_decisions": lost, "open": self._open(), **verify}
 
     def _frontmatter(self):
         want = {MARK: self.state["kind"], "format": FORMAT, "commit": self.state["commit"]}
@@ -832,6 +1204,62 @@ class Checker:
         elif stamp and stamp != item.stamp():
             self.error(item, "the text changed after the decision was stamped", "Stamp")
 
+    def _question(self, item):
+        for line in item.statement:
+            if not line.strip().startswith(QUESTION_START):
+                continue
+            m = QUESTION.fullmatch(line.strip())
+            if not m or item.kind != "U" or not (
+                    m.group(2) in ("unknown", "withdrawn") or violators(m.group(2))):
+                self.error(item, "%s is not `<P-ID>, <unknown, violated by <IDs> or withdrawn>, "
+                                 "from <first 12 characters of the commit>` in a U item"
+                                 % QUESTION_START)
+            elif m.group(1) not in self.doc.by_id():
+                self.error(item, "%s names %s, which does not exist" % (QUESTION_START, m.group(1)))
+
+    def _sync(self, now, changed):
+        done = {ident for ident, item in now.items()
+                if ident not in self.before or item.whole() != self.before[ident].whole()
+                or self.run.reread.get(ident) == basis_digest(item, now)}
+        affected = {entry["id"]: ", ".join(entry["reasons"]) for entry in self.state["affected"]}
+        moved_on = set(changed).union(ident for ident, old in self.before.items() if ident in now
+                                      and now[ident].withdrawn() and not old.withdrawn())
+        for item in self.doc.items:
+            if item.confirmed_property() and basis_of(item, now).intersection(moved_on):
+                affected.setdefault(item.id, "rests on a changed item")
+        for ident, reasons in affected.items():
+            if ident in now and ident not in done and ident in self.run.reread:
+                self.error(now[ident], "%s was recorded before something it rests on changed; "
+                                       "evaluate it and record it again" % ident)
+            elif ident in now and ident not in done:
+                self.error(now[ident], "%s is affected (%s) but neither edited nor recorded with "
+                                       "reread" % (ident, reasons))
+        before = self.run.before
+        answers = [(q["property"], result_key(q["result"]))
+                   for q in questions_of(before, self.state["from"]) if q["answered"]]
+        for ident, old in self.before.items():
+            if ident in now and old.confirmed_property() and old.stamp_valid():
+                self._answered(old, now[ident], [r for p, r in answers if p == ident])
+        facts = {item.id for item in self.doc.live() if item.kind in "BI"}
+        return {"to_verify": sorted(facts.intersection({*changed, *self.run.reread, *affected}))}
+
+    def _answered(self, old, item, answers):
+        code = item.get("Current code") or ""
+        if item.withdrawn():
+            result = "withdrawn"
+        elif is_worse(old.get("Current code") or "", code):
+            result = code
+        else:
+            if (item.title, item.text()) != (old.title, old.text()) and not answers:
+                self.error(item, "%s is confirmed, and its title or statement changed without an "
+                                 "answered sync question" % item.id)
+            return
+        if result_key(result) not in answers:
+            self.error(item, "%s is confirmed and now %s; that needs an answer in the saved "
+                             "document to `%s %s, %s, from %s`" % (
+                                 item.id, result, QUESTION_START, item.id, result,
+                                 self.state["from"][:12]))
+
     def _feature(self, item):
         if not SLUG.fullmatch(item.id) or item.id in RESERVED:
             self.error(item, "%s is not a usable slug" % item.id)
@@ -855,18 +1283,18 @@ class Checker:
         available = self.state["commit_available"]
         for name in ("Evidence", "Entry"):
             for value, line in item.all(name):
-                problem, target = parse_citation(item, name, value) if value else (None, None)
-                unknown = not available
-                if not problem and value:
-                    problem = citation_problem(self.run, problem, target)
-                    saved = item.id in self.before and value in [
-                        v for v, _ in self.before[item.id].all(name)]
-                    if problem and isinstance(target, str) and saved \
-                            and is_shallow(self.run.root):
-                        problem, unknown = None, True
-                if problem:
+                if not value:
+                    continue
+                malformed, target = parse_citation(item, name, value)
+                problem = citation_problem(self.run, malformed, target)
+                saved = item.id in self.before and value in [
+                    v for v, _ in self.before[item.id].all(name)]
+                # A squash merge can take a cited commit out of the history, and the code of a
+                # withdrawn item may be gone.
+                tolerated = item.withdrawn() or isinstance(target, str) and saved
+                if malformed or problem and not tolerated:
                     self.add(line, problem, item.id)
-                elif unknown:
+                elif problem or not available:
                     self.unchecked.append({"line": line, "id": item.id, "citation": value})
 
     def _references(self):
@@ -876,7 +1304,7 @@ class Checker:
                 for ref in item_refs(item, name):
                     if ref not in known:
                         self.error(item, "%s: names %s, which does not exist" % (name, ref), name)
-            if item.kind == "P" and item.get("Status") == "confirmed" and not item.withdrawn():
+            if item.confirmed_property():
                 gone = [r for r in item_refs(item, "Based on") if r in known and known[r].withdrawn()]
                 if gone:
                     self.error(item, "confirmed, but based on withdrawn %s" % ", ".join(gone),
@@ -959,6 +1387,18 @@ class Checker:
         }
 
 
+def result_key(result):
+    found = violators(result)
+    return frozenset(found) if found else result
+
+
+def is_worse(old, new):
+    old, new = result_key(old), result_key(new)
+    if new == "holds" or new == old:
+        return False
+    return not (isinstance(old, frozenset) and isinstance(new, frozenset) and new < old)
+
+
 def valid_date(value):
     try:
         return datetime.datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d") == value
@@ -996,7 +1436,7 @@ def is_shallow(root):
 def commit_problem(root, ref, commit):
     if not has_commit(root, ref):
         return "commit %s does not exist" % ref
-    if run_git(root, "merge-base", "--is-ancestor", ref, commit).returncode != 0:
+    if not is_ancestor(root, ref, commit):
         return "commit %s is not in the history of %s" % (ref, commit[:12])
     return None
 
@@ -1004,10 +1444,7 @@ def commit_problem(root, ref, commit):
 def excerpts(run, idents):
     if not run.state["commit_available"]:
         raise SpecError("commit %s is gone, so its code cannot be shown" % run.state["commit"])
-    known = run.doc.by_id()
-    for ident in idents:
-        if ident not in known:
-            raise SpecError("%s is not in the draft" % ident)
+    run.require(idents)
     out = []
     for item in run.doc.items:
         cited = [(name, value) for name, value, _ in item.fields if name in REPEATABLE]
@@ -1054,6 +1491,16 @@ def stamp(run, idents):
     return {"stamped": {item.id: item.stamp() for item in items}}
 
 
+def reread(run, idents):
+    if not run.syncs:
+        raise SpecError("%s is not a sync, so there is nothing to record" % run.path)
+    run.require(idents)
+    items = run.doc.by_id()
+    recorded = dict(run.reread, **{ident: basis_digest(items[ident], items) for ident in idents})
+    replace_file(os.path.join(run.path, REREAD), json.dumps(recorded).encode("utf-8"))
+    return {"reread": sorted(recorded)}
+
+
 def finish(run):
     result = Checker(run).check()
     if result["errors"]:
@@ -1095,21 +1542,29 @@ def main(argv):
     parser = argparse.ArgumentParser(prog="spec_doc.py")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("find")
+    commands.add_parser("status").add_argument("--summary", action="store_true")
     p = commands.add_parser("prepare")
     p.add_argument("scratchpad")
     p.add_argument("slug")
     p.add_argument("--dir")
-    for name in ("check", "excerpts", "stamp", "finish"):
+    p.add_argument("--sync", action="store_true")
+    for name in ("check", "excerpts", "stamp", "reread", "finish"):
         p = commands.add_parser(name)
         p.add_argument("run")
-        if name in ("excerpts", "stamp"):
-            p.add_argument("ids", nargs="+" if name == "stamp" else "*")
+        if name in ("excerpts", "stamp", "reread"):
+            p.add_argument("ids", nargs="*" if name == "excerpts" else "+")
     args = parser.parse_args(argv)
     code = 0
     if args.command == "find":
         result = find()
     elif args.command == "prepare":
-        result = prepare(args.scratchpad, args.slug, args.dir)
+        result = prepare(args.scratchpad, args.slug, args.dir, args.sync)
+    elif args.command == "status":
+        result = status(commits=not args.summary)
+        if args.summary:
+            for entry in result["documents"]:
+                print("%s: %s" % (entry["path"], summary_of(entry)))
+            return 0
     else:
         run = Run(args.run)
         if args.command == "check":
@@ -1122,6 +1577,8 @@ def main(argv):
             return 0
         elif args.command == "stamp":
             result = stamp(run, args.ids)
+        elif args.command == "reread":
+            result = reread(run, args.ids)
         else:
             result, code = finish(run)
     print(json.dumps(result, ensure_ascii=False, indent=1))

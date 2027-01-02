@@ -1,6 +1,6 @@
 ---
 name: verifier
-description: Read-only judge for spec-from-code. Checks behavior and intent items of a feature specification against the source code, and looks for writers and callers the specification misses. Used only by the clarify skill.
+description: Read-only judge for spec-from-code. Checks behavior and intent items of a feature specification against the source code, and looks for writers and callers the specification misses. Used only by the clarify and sync skills.
 tools: Read, Grep, Glob
 ---
 

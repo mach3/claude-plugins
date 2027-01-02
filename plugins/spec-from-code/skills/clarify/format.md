@@ -1,6 +1,6 @@
 # Document format
 
-The documents `/spec-from-code:map` and `/spec-from-code:clarify` write. `scripts/spec_doc.py check` enforces it. Paths are relative to the git top level.
+The documents `/spec-from-code:map`, `/spec-from-code:clarify` and `/spec-from-code:sync` write. `scripts/spec_doc.py check` enforces it. Paths are relative to the git top level.
 
 Write section headings, titles and prose in the user's language. Keep section keys, field names and the fixed field values in the English given here, and dates as `YYYY-MM-DD`.
 
@@ -41,7 +41,7 @@ Charges the order's total and marks the order as paid.
 - Suspected bug: two concurrent requests charge twice
 ````
 
-- `prepare` writes the frontmatter. Do not change it.
+- `prepare` writes the frontmatter. Do not change it. A document describes one commit, and only `/spec-from-code:sync` moves it to a newer one.
 - A section is `## <heading> <!-- <key> -->`. Every key below appears exactly once; a section may be empty.
 - An item is `### <ID>: <title>`, a statement, then its fields as `- <Name>: <value>`, one line each. Nothing but the numbered list of `Steps:` follows the first field. In the statement, do not start a line with `- Word:`, which reads as a field.
 
@@ -76,7 +76,7 @@ IDs are the kind and at least three digits. New ones continue after the highest 
 | `P-001` | Property that must hold | `Based on:` IDs; `Kind:`; `Tool:`; `Current code:` `holds`, `violated by <IDs>`, or `unknown`; `Status:` `candidate`, `confirmed` or `rejected` | `Status:` `confirmed` or `rejected` |
 
 - **`Evidence:`** is `` `path:12-20` `` or `` `path:12` ``, one citation per line; repeat the field for more. For an `I` item it can also be a commit's SHA in backticks. Submodules and symlinks cannot be cited.
-- **`Searched:`** (`B` and `I`, optional): a claim that something is absent cites the code where it would be, and names here the patterns and directories searched.
+- **`Searched:`** (`B` and `I`, optional): a claim that something is absent cites the code where it would be, and names here the patterns and the files or directories searched, as `` `retry`, `attempt` in `src/checkout`, `src/jobs` ``: each pattern and path in backticks, `, ` between them, one ` in `, paths from the git top level, `.` for the whole repository, and nothing else. `sync` reads such an item again only when something in those paths changed. Any other text is valid too, but then every change in the source counts.
 - **`Steps:`** has no value on its own line. Each step says what it reads and writes, and marks transaction and lock boundaries and the points where another actor can intervene.
 - **`Suspected bug:`** (`B`, optional) says why the behavior looks wrong. Record the behavior itself as it is.
 - **`Based on:`** lists every item the property rests on, including the operations that could break it and the answered `U` items it takes facts from.
@@ -102,6 +102,16 @@ A decision is a `Decision:`, an `Answer:`, or a `Status:` of `confirmed` or `rej
 `Stamp: pending` keeps a `Decision:` or `Answer:` that somebody typed and nobody has confirmed. What was typed may be incomplete then, such as `change` without `Target:` or no `By:` and `On:`, and the item counts as undecided. A `Status:` cannot be pending.
 
 A fact that only a person knows stays in the answered `U` item. Do not copy it into a `B` item, which needs code to cite.
+
+### Sync questions
+
+When newer code makes a confirmed property worse, `/spec-from-code:sync` leaves the document at its commit and adds a `U` item that asks whether the code is wrong or the property should change. Its statement has this line of its own:
+
+```markdown
+Sync question: P-003, violated by B-004, from 0123456789ab
+```
+
+It names the property, its new `Current code:` value, or `withdrawn`, and the first 12 characters of the document's commit. The value can name items the document does not have yet: a new item never takes such an ID, unless it is the behavior the question gives it to. An answer counts only for that result and that commit, so never change the line: withdraw the item and add a new one.
 
 ## map.md
 

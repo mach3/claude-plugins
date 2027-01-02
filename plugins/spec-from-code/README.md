@@ -31,7 +31,16 @@ On the first run it reads the code, writes the document, has a read-only agent c
 
 Each property names the kind of tool that suits it: Quint for state and ordering, property-based testing for calculations, database constraints or authorization tests for data relations and permissions, a lint rule for coding rules. The plugin does not run these tools or generate their input.
 
-Neither skill changes the source code or commits anything.
+### `/spec-from-code:sync [feature]`
+
+Brings one document, or all of them, up to date with code that changed since. A script compares the commit each document describes with the newer one, corrects the citations that only moved, and lists the items to read again. The skill updates those items, has the read-only agent check them, and moves the document to the newer commit only when every one of them has been handled.
+
+- When newer code makes a confirmed property worse, the document stays where it is and gets a question: is the code wrong, or should the property change? Answer it in the reply, or later with `clarify`, and run `sync` again.
+- Every other decision whose item changed goes back to unconfirmed, and you are asked whether it still stands.
+- It also names new features that no document describes, and files that no document cites. It does not specify them: run `clarify` or `map`.
+- `map.md` is not synced. When it is outdated, the report says so; run `map` again.
+
+No skill here changes the source code, commits anything or files an issue.
 
 ## Documents
 
@@ -50,14 +59,22 @@ The full format is in [`skills/clarify/format.md`](skills/clarify/format.md).
 
 ## Limits
 
-- A document describes one commit for its whole life. When the code has changed since, a run says which cited files changed but does not update the document. When that commit no longer exists, answers and decisions can still be recorded, but no new facts.
+- A document describes one commit, and only `sync` moves it to a newer one. When the code has changed since, a `clarify` run says which cited files changed but does not update the document. When that commit no longer exists, `clarify` can still record answers and decisions, but no new facts; `sync` then reads every item again.
 - To make that rare, the recorded commit is the one the branch shares with the default branch, unless commits on the branch have changed the source. Uncommitted changes are never in a document; the report names them.
+- `sync` finds new features, and changes that concern a document without touching what it cites, by reading the changes. That is a judgment: it can miss some, and `status` does not count them.
+- A `Searched:` field that is not in the form `format.md` gives makes its item one to read again after any change in the source.
 - A stamp shows that a decision's text has not changed, not that a person made it. The report lists every decision recorded in a run, so check that list.
 - A git repository with at least one commit is required. Files in submodules and behind symlinks cannot be cited. A document that a sparse checkout leaves out has to be checked out before a run can continue it.
 
 ## Script
 
-`scripts/spec_doc.py` does what does not need judgment: `find` and `prepare` locate the documents and the source at the right commit, `check` enforces the format, `excerpts` prints cited code and saves it to a file for the checking agent, `stamp` ties a decision to its text, and `finish` replaces the document only when `check` passes. The plugin's PreToolUse hook lets the skills run it without a permission prompt in later turns.
+`scripts/spec_doc.py` does what does not need judgment: `find` and `prepare` locate the documents and the source at the right commit, `check` enforces the format, `excerpts` prints cited code and saves it to a file for the checking agent, `status` tells how far each document is behind, `reread` records that an item is still right, `stamp` ties a decision to its text, and `finish` replaces the document only when `check` passes. The plugin's PreToolUse hook lets the skills run it without a permission prompt in later turns.
+
+To show in CI how far the documents are behind, run it from a checkout of this repository, in a clone of your project with its full history (`fetch-depth: 0` for `actions/checkout`). It prints one line for each document and exits with 0 also when some are behind:
+
+```sh
+python3 <claude-plugins>/plugins/spec-from-code/scripts/spec_doc.py status --summary
+```
 
 ## License
 
